@@ -49,6 +49,19 @@ export interface Release {
  */
 export const RELEASES: Release[] = [
   {
+    version: '3.4.7',
+    date: '2026-12-05',
+    headline: 'A Connectivity tab on every pod that can tell a database is there without logging in, a Back that leaves the pod in one press, downloads straight from Quick Search hits, and one Format control for every body.',
+    lines: [
+      { kind: 'feature', area: 'dk8s', text: 'Connectivity tab next to Doctor: targets from the pod\'s environment (named, never shown) and the namespace\'s Services; PostgreSQL, MySQL, SQL Server, MongoDB, Redis, Kafka and RabbitMQ answer without a login, each step timed, from inside the pod.' },
+      { kind: 'change', area: 'dk8s', text: 'Back leaves the pod in one press; tabs inside it are not steps. All pods (Alt+Home) goes home, and the arrow beside Back lists where you have been.' },
+      { kind: 'feature', area: 'dk8s', text: 'Quick Search: tick hits, right-click one for 200 to 2,000 lines around it, a custom range or the whole log; Download does the same for every tick, one file per pod.' },
+      { kind: 'fix', area: 'dk8s', text: 'A Quick Search hit opens the pod\'s log at the hit, not the Ports tab; context lines of close hits are merged instead of printed twice; the command log keeps its columns.' },
+      { kind: 'feature', area: 'Request', text: 'Format | Single line | Wrap on every body in every protocol, for JSON (templates kept), XML and GraphQL. Text that will not parse is left alone, and says so.' },
+      { kind: 'fix', area: 'Tabs', text: 'Recently closed no longer lists a tab that is open again, or the same one twice.' },
+    ],
+  },
+  {
     version: '3.4.6',
     date: '2026-12-05',
     headline: 'Share a workspace with more than one team: Git Sync takes your own remote and any number of team remotes, you pick which ones each workspace goes to, and one sync syncs them all. And a tab list you can search.',

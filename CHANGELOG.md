@@ -4,6 +4,60 @@ All notable changes to the Daakia API Client extension are documented here.
 
 ---
 
+## [3.4.7] — 2026-12-05
+
+A Connectivity tab on every pod that can tell a database is there without
+logging in, a Back that leaves the pod in one press, downloads straight from
+Quick Search hits, and one Format control for every body.
+
+### Added
+
+- **Connectivity tab on the pod page**, next to Doctor. Targets are found for
+  you: addresses in the pod's environment (named by the variable, never its
+  value), every Service in the namespace, and the tests you ran before.
+  Check all runs them once. Besides HTTP(S), TCP and DNS it talks to
+  **PostgreSQL, MySQL/MariaDB, SQL Server, MongoDB, Redis, Kafka and
+  RabbitMQ** far enough to hear the server answer — version, login method,
+  primary or standalone — and never logs in. Each step (DNS, TCP, TLS,
+  handshake) shows its time, and the one that failed says why. The test runs
+  from inside the pod, so it goes the way the app goes. The Python tab's
+  Connectivity test now opens this tab.
+- **Quick Search: tick hits and download around them.** A checkbox on every
+  hit and every pod; right-click a hit for 200, 500, 1,000 or 2,000 lines
+  around it, a custom number of lines or minutes, or the whole log. Download…
+  does the same for everything ticked, one file per pod, overlapping windows
+  merged. Export writes the pods with a ticked hit.
+- **All pods and "where you have been"** on the pod page: All pods (Alt+Home,
+  in the Keymap under Dk8s) goes home from anywhere, and the arrow beside Back
+  lists every place you came through, newest first.
+- **Format | Single line | Wrap** on every body — REST, GraphQL query and
+  variables, gRPC message and response, SOAP envelope and response, and the
+  Send & Connect payload of WebSocket, SSE, Socket.IO and MQTT. Format and
+  Single line work for JSON (templates kept), XML and GraphQL; text that will
+  not parse is left alone, and says so. Wrap is one setting for every body.
+
+### Changed
+
+- **Back leaves the pod in one press.** Tabs inside a pod are no longer steps:
+  Back used to walk Logs, Doctor, Python, Ports before it left. Coming back to
+  a pod still lands on the tab you left it on.
+- **Dk8s command log rows keep their size.** A command with JSON arguments
+  stretched one chip across the table and squeezed Command to "kubectl…".
+  Columns now have fixed widths, What and Command truncate, a click shows the
+  whole command, and arguments keep their own case.
+
+### Fixed
+
+- **A Quick Search hit opened the Ports tab** (or whichever tab the pod was
+  last on). It opens the pod's log at the hit.
+- **Quick Search printed context lines twice** when two hits were close.
+  Context is merged as `grep -C` merges it, each line once.
+- **Recently closed listed tabs that were open**, Settings twice for example.
+  A closed tab that is open again leaves the list, and nothing is listed twice.
+- gRPC and WebSocket formatting choked on `{{templates}}` in a JSON body.
+
+---
+
 ## [3.4.6] — 2026-12-05
 
 Share a workspace with more than one team: Git Sync takes your own remote and
