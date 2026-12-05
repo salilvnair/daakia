@@ -37,7 +37,8 @@ import {
 import type { PodTarget } from '../../../services/k8s/pod-files';
 import { configFor } from './terminal-handler';
 import { intelArgs, parseIntel } from '../../../services/k8s/pod-pyintel';
-import { checkConnRequest, connArgs, parseConn } from '../../../services/k8s/pod-conn';
+import { checkConnRequest, connArgs, parseConn, interpretConn } from '../../../services/k8s/pod-conn';
+import { targetsFromEnv, targetsFromServices } from '../../../services/k8s/conn-targets';
 import { listScripts, saveScript, deleteScript } from '../../../services/py-scripts';
 import { getActiveWorkspaceId } from '../../../storage/workspaces';
 
@@ -407,7 +408,34 @@ export async function handlePyConn(msg: Record<string, unknown>, post: PostMessa
     timeoutMs: (req.timeoutSeconds * 3 + 15) * 1000,
   });
   const parsed = parseConn(r.stdout, r.failure ?? r.stderr);
-  reply('error' in parsed ? { error: parsed.error } : { result: parsed });
+  reply('error' in parsed ? { error: parsed.error } : { result: interpretConn(parsed) });
+}
+
+/**
+ * What this pod probably talks to — see conn-targets. Two reads, each allowed
+ * to fail on its own: an account that may get pods but not list Services
+ * still gets the pod's own addresses.
+ */
+export async function handlePyConnTargets(msg: Record<string, unknown>, post: PostMessage): Promise<void> {
+  const reqId = String(msg.reqId ?? '');
+  const reply = (r: Record<string, unknown>) => post({ type: 'py:conn:targets', reqId, ...r });
+  const t = targetOf(msg);
+  if (!t) { reply({ error: 'Not a valid pod.' }); return; }
+  const base = ['--context', t.context, '-n', t.namespace];
+  const [pod, svc] = await Promise.all([
+    run([...base, 'get', 'pod', t.pod, '-o', 'json'], { timeoutMs: 20_000 }),
+    run([...base, 'get', 'services', '-o', 'json'], { timeoutMs: 20_000 }),
+  ]);
+  const json = (s: string) => { try { return JSON.parse(s) as Record<string, unknown>; } catch { return undefined; } };
+  const spec = pod.ok ? (json(pod.stdout)?.spec as { containers?: { name?: string; env?: { name?: unknown; value?: unknown }[] }[] } | undefined) : undefined;
+  const containers = (spec?.containers ?? []).filter(c => !t.container || c.name === t.container);
+  const items = svc.ok ? ((json(svc.stdout)?.items ?? []) as Parameters<typeof targetsFromServices>[0]) : [];
+  reply({
+    env: targetsFromEnv(containers),
+    services: targetsFromServices(items),
+    ...(!pod.ok ? { envError: 'Could not read the pod spec.' } : {}),
+    ...(!svc.ok ? { servicesError: 'Could not list the Services here.' } : {}),
+  });
 }
 
 export function handlePyDebugStop(msg: Record<string, unknown>, post: PostMessage): void {

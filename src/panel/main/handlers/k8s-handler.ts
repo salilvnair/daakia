@@ -23,6 +23,7 @@ import {
 } from '../../../services/k8s/log-capture';
 import type { HostFilterSpec } from '../../../services/k8s/log-filter';
 import { fetchFromPod } from '../../../services/k8s/pv-in-pod';
+import { exportAroundHits, summariseAround, cleanSpec, type AroundGroup } from '../../../services/k8s/k8s-hit-windows';
 import * as path from 'path';
 import { promises as fs } from 'fs';
 import {
@@ -1059,6 +1060,62 @@ export async function handleDk8sExportLogs(
 
 /** Set while an export is running, so Cancel has something to pull. */
 let exportCancel: (() => void) | undefined;
+
+/**
+ * Lines around search hits — Quick Search's right-click and Download….
+ *
+ * The same folder dialog, progress and Cancel as the other log exports, so to
+ * the person watching it is the same act. What differs is what is kept: the
+ * pod's log is fetched and only the windows around the hits are written, one
+ * file per pod (and one per archived file).
+ */
+export async function handleDk8sExportAround(
+  msg: Record<string, unknown>,
+  postMessage: PostMessage,
+): Promise<void> {
+  const groups = (Array.isArray(msg.groups) ? msg.groups : []) as AroundGroup[];
+  const spec = cleanSpec(msg.around);
+  if (!groups.length || !spec) return;
+  const keepTimestamps = msg.keepTimestamps !== false;
+
+  let destDir: string;
+  try {
+    const picked = await vscode.window.showOpenDialog({
+      canSelectFiles: false,
+      canSelectFolders: true,
+      canSelectMany: false,
+      openLabel: 'Download here',
+      title: `Download lines around ${groups.reduce((n, g) => n + g.hits.length, 0)} hit(s) from ${groups.length} pod log${groups.length === 1 ? '' : 's'}`,
+    });
+    if (!picked?.length) {
+      postMessage({ type: 'dk8s:exportCancelled' });
+      return;
+    }
+    destDir = picked[0].fsPath;
+  } catch (err) {
+    postMessage({ type: 'dk8s:exportError', error: (err as Error).message });
+    return;
+  }
+
+  postMessage({ type: 'dk8s:exportStarted', total: groups.length, destDir });
+  exportCancel?.();
+  const token = { cancelled: false };
+  exportCancel = () => { token.cancelled = true; };
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').replace('T', '_').slice(0, 19);
+  try {
+    const results = await exportAroundHits(groups, spec, destDir, {
+      stamp, keepTimestamps,
+      cancelled: () => token.cancelled,
+      onProgress: (done, total, pod) => postMessage({ type: 'dk8s:exportProgress', done, total, pod }),
+    });
+    postMessage({ type: 'dk8s:exportDone', destDir, results, summary: summariseAround(results, spec) });
+  } catch (err) {
+    if (err instanceof ExportCancelled) postMessage({ type: 'dk8s:exportCancelled' });
+    else postMessage({ type: 'dk8s:exportError', error: (err as Error).message });
+  } finally {
+    exportCancel = undefined;
+  }
+}
 
 /**
  * Stop an export that is under way.

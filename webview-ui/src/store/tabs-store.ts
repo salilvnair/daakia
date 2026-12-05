@@ -1276,6 +1276,19 @@ function joinProtocolGroup(tabs: RequestTab[], groups: TabGroup[], tab: RequestT
   group never splits. The active tab is never inside a folded group.
 */
 const CLOSED_KEPT = 20;
+const SINGLE_TAB_TYPES = new Set<TabType>(['dk8s', 'dkgh', 'settings', 'mock-server', 'daakia-ai', 'wiki', 'workspace']);
+/**
+ * What a tab is, rather than which tab object: Settings is Settings whatever
+ * its id, and a saved request is that request. A closed tab whose thing is
+ * open again is not "recently closed" — the list once showed Settings both
+ * open and closed, because reopening it from the rail made a new tab.
+ */
+export function tabIdentity(t: RequestTab): string {
+  if (SINGLE_TAB_TYPES.has(t.type)) return `type:${t.type}`;
+  if (t.requestId) return `req:${t.requestId}`;
+  if (t.scratchpadId) return `sp:${t.scratchpadId}`;
+  return `id:${t.id}`;
+}
 useTabsStore.subscribe((s, prev) => {
   if (s.tabs === prev.tabs && s.tabGroups === prev.tabGroups && s.activeTabId === prev.activeTabId) return;
   /* Everything below lands in one write, and every part always runs: an early
@@ -1288,8 +1301,17 @@ useTabsStore.subscribe((s, prev) => {
     const now = new Set(s.tabs.map(t => t.id));
     const gone = prev.tabs.filter(t => !now.has(t.id) && !(t.type === 'scratchpad' && !t.scratchpadId))
       .map(t => ({ ...t, response: null, loading: false }));
-    if (gone.length) {
-      patch.closedTabs = [...gone.reverse(), ...s.closedTabs.filter(c => !now.has(c.id))].slice(0, CLOSED_KEPT);
+    const open = new Set(s.tabs.map(tabIdentity));
+    const listed = new Set<string>();
+    /* Newest first; one row per thing, and nothing that is open again. */
+    const closed = [...gone.reverse(), ...s.closedTabs].filter(c => {
+      const key = tabIdentity(c);
+      if (now.has(c.id) || open.has(key) || listed.has(key)) return false;
+      listed.add(key);
+      return true;
+    }).slice(0, CLOSED_KEPT);
+    if (gone.length || closed.length !== s.closedTabs.length) {
+      patch.closedTabs = closed;
       /* The times go with the tabs they are about: a closed tab's "in front"
          time is replaced by when it closed, and a tab that fell off the
          closed list takes both with it. */

@@ -420,7 +420,7 @@ export interface PodAction {
   mutatesPod?: boolean;
 }
 
-export type DetailTab = 'overview' | 'logs' | 'loggers' | 'ask' | 'terminal' | 'doctor' | 'python' | 'explorer' | 'ports' | 'yaml' | 'describe' | 'access';
+export type DetailTab = 'overview' | 'logs' | 'loggers' | 'ask' | 'terminal' | 'doctor' | 'connectivity' | 'python' | 'explorer' | 'ports' | 'yaml' | 'describe' | 'access';
 
 export interface MemoryProfile {
   limitBytes?: number;
@@ -727,12 +727,24 @@ interface K8sState {
   detail?: PodSummary;
   detailTab: DetailTab;
   /**
-   * Where Back goes, newest last: every move records the place it left — a
-   * pod's tab, another pod, the grid, the search results, another Daakia tab
-   * — so Back walks the way the reader came, not straight to the pod grid.
+   * Where Back goes, newest last: every move records the place it left —
+   * another pod, the grid, the search results, another Daakia tab — so Back
+   * walks the way the reader came, not straight to the pod grid.
+   *
+   * A tab inside the same pod is not a place. It used to be, and Back walked
+   * Logs, Doctor, Python, Ports and Logs again before it left the pod: the
+   * grid ended up seven presses away. A pod entry still remembers the tab it
+   * was on, so coming back to a pod lands on the tab you left it on.
    */
   navBack: NavEntry[];
   pushNav: (entry: NavEntry) => void;
+  /**
+   * Go to `navBack[index]` and forget it and everything newer — the
+   * "where you have been" list beside Back. Returns the entry, as popNav does.
+   */
+  popNavTo: (index: number) => NavEntry | undefined;
+  /** Straight to the pod grid, from anywhere, with the history cleared: home. */
+  goAllPods: () => void;
   /**
    * Take the newest place off the history and go there. A pod or the grid is
    * opened here; `search` and `app` are returned for the caller to open, since
@@ -1252,11 +1264,16 @@ export const useK8sStore = create<K8sState>((set, get) => ({
 
   navBack: [],
   pushNav: (entry) => set(s => ({ navBack: [...s.navBack, entry].slice(-40) })),
-  popNav: () => {
+  popNav: () => get().popNavTo(get().navBack.length - 1),
+  goAllPods: () => {
+    get().closeDetail();
+    set({ navBack: [] });
+  },
+  popNavTo: (index) => {
     const list = get().navBack;
-    const top = list[list.length - 1];
+    const top = list[index];
     if (!top) return undefined;
-    set({ navBack: list.slice(0, -1) });
+    set({ navBack: list.slice(0, index) });
     if (top.kind === 'pod') {
       const cur = get().detail;
       if (!cur || !samePod(cur, top.pod)) get().openDetail(top.pod, { noHistory: true });
@@ -1352,8 +1369,9 @@ export const useK8sStore = create<K8sState>((set, get) => ({
 
   setDetailTab: (detailTab, opts) => {
     const pod = get().detail;
-    const left = get().detailTab;
-    if (pod && !opts?.noHistory && left !== detailTab) get().pushNav({ kind: 'pod', pod, tab: left });
+    /* A tab is not a place — see `navBack` — so nothing is recorded here.
+       `opts.noHistory` stays for the callers that pass it. */
+    void opts;
     if (pod) {
       useUiStateStore.getState()
         .setScopedPref(DETAIL_TAB_PREF, `${pod.namespace}/${pod.name}`, detailTab);

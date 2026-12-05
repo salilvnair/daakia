@@ -38,6 +38,14 @@ import { severityOf, severityColor, shortAge, workloadColor } from './pod-view';
 import { softPrimary } from './button-style';
 
 import { ACCENT, MUTED } from './tone';
+import { mergeContext } from './search-context';
+import { HitDownloadMenu, type MenuEntry } from './HitDownloadMenu';
+import {
+  hitKey, hitKeysOf, pickedHits, aroundGroups, minutesPossible, livePods, tickedLabel,
+  AROUND_CHOICES, type AroundSpec, type Picked,
+} from './hit-download';
+import { copyText } from '../shared/menu/SurfaceMenu';
+import { logUiEvent } from '../../store/ui-audit-store';
 import { useUiStateStore } from '../../store/ui-state-store';
 import {
   logLineSettings, onLadder, contextLabel,
@@ -50,7 +58,8 @@ type Row =
   | { kind: 'header'; group: PodGroup }
   | { kind: 'file'; file: PvFileResult; pod: string; key: string }
   | { kind: 'context'; text: string; pod: string; key: string }
-  | { kind: 'match'; match: SearchMatch; key: string };
+  | { kind: 'gap'; key: string }
+  | { kind: 'match'; match: SearchMatch; key: string; group: PodGroup; hit: string };
 
 /**
  * Flatten groups into a single row list.
@@ -76,24 +85,29 @@ function buildRows(
         rows.push({ kind: 'file', file: f, pod: group.result.pod, key: `${key}:${f.rel}` });
       }
     }
-    for (const [i, m] of group.matches.entries()) {
-      /*
-        The file, and the position in the list, both belong in the key.
+    /*
+      The file, and the position in the list, both belong in a hit's key.
 
-        A pod plus a line number is not unique in an archive: a week of
-        rotated files each begin at line 1, so three hits on line 1 of three
-        different days collided — React kept one row and dropped the others,
-        or reused the wrong one on the next render. The index settles the last
-        case, where one file genuinely has two hits reported at one line.
-      */
-      const file = (m as { file?: string }).file ?? '';
-      const id = `${m.pod}:${file}:${m.line}:${i}`;
-      if (contextLines > 0) {
-        m.before.forEach((t, i) => rows.push({ kind: 'context', text: t, pod: m.pod, key: `${id}b${i}` }));
-      }
-      rows.push({ kind: 'match', match: m, key: id });
-      if (contextLines > 0) {
-        m.after.forEach((t, i) => rows.push({ kind: 'context', text: t, pod: m.pod, key: `${id}a${i}` }));
+      A pod plus a line number is not unique in an archive: a week of rotated
+      files each begin at line 1, so three hits on line 1 of three different
+      days collided — React kept one row and dropped the others, or reused the
+      wrong one on the next render. The index settles the last case, where one
+      file genuinely has two hits reported at one line.
+
+      Context comes merged, like grep -C: hits a line or two apart share their
+      lines instead of each printing the other.
+    */
+    let lastId = `${key}:start`;
+    let n = 0;
+    for (const item of mergeContext(group.matches, contextLines)) {
+      if (item.kind === 'match') {
+        const m = item.match;
+        lastId = `${m.pod}:${(m as { file?: string }).file ?? ''}:${m.line}:${item.index}`;
+        rows.push({ kind: 'match', match: m, key: lastId, group, hit: hitKey(group, item.index) });
+      } else if (item.kind === 'context') {
+        rows.push({ kind: 'context', text: item.text, pod: group.result.pod, key: `${lastId}:c${n++}` });
+      } else {
+        rows.push({ kind: 'gap', key: `${lastId}:g${n++}` });
       }
     }
   }
@@ -179,8 +193,19 @@ export function LogSearchModal({ onClose }: { onClose: () => void }) {
     "every pod that matched" without having to re-tick them each time a search
     finishes with a different set.
   */
-  const [exportPicked, setExportPicked] = useState<string[] | undefined>();
   const [exportOpen, setExportOpen] = useState(false);
+  /*
+    Which hits are ticked, for downloading the lines around them.
+
+    One tick per hit; a pod's box ticks all of its hits. Nothing is ticked to
+    begin with — a download is about the hits you chose, and "everything"
+    already has its own button in Export.
+  */
+  const [tickedHits, setTickedHits] = useState<ReadonlySet<string>>(() => new Set());
+  const [hitMenu, setHitMenu] = useState<
+    | { x: number; y: number; kind: 'hit'; pick: Picked; hit: string }
+    | { x: number; y: number; kind: 'sel' }
+    | null>(null);
 
   /**
    * Which pods get searched.
@@ -258,7 +283,12 @@ export function LogSearchModal({ onClose }: { onClose: () => void }) {
     () => groups.filter(g => g.result.matched > 0 && !g.result.error).map(groupKey),
     [groups],
   );
-  const ticked = exportPicked ?? matchedKeys;
+  /* The pods Export writes: those with a ticked hit, or every one that matched. */
+  const ticked = useMemo(() => {
+    if (!tickedHits.size) return matchedKeys;
+    const keys = new Set([...tickedHits].map(k => k.slice(0, k.lastIndexOf('|'))));
+    return matchedKeys.filter(k => keys.has(k));
+  }, [tickedHits, matchedKeys]);
   /*
     The pods behind the ticked rows, deduplicated.
 
@@ -270,12 +300,85 @@ export function LogSearchModal({ onClose }: { onClose: () => void }) {
     const names = new Set(ticked.map((k: string) => k.slice(k.indexOf(':') + 1)));
     return pods.filter(p => names.has(p.name));
   }, [pods, ticked]);
-  const allTicked = matchedKeys.length > 0 && matchedKeys.every(k => ticked.includes(k));
+  const picks = useMemo(() => pickedHits(groups, tickedHits), [groups, tickedHits]);
+  const toggleHit = (key: string) => setTickedHits(prev => {
+    const next = new Set(prev);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    return next;
+  });
+  const groupTicked = (g: PodGroup) => g.matches.length > 0 && hitKeysOf(g).every(k => tickedHits.has(k));
+  const toggleGroup = (g: PodGroup) => setTickedHits(prev => {
+    const next = new Set(prev);
+    const keys = hitKeysOf(g);
+    if (keys.every(k => next.has(k))) keys.forEach(k => next.delete(k)); else keys.forEach(k => next.add(k));
+    return next;
+  });
+  const tickAll = () => setTickedHits(new Set(
+    groups.filter(g => g.result.matched > 0 && !g.result.error).flatMap(hitKeysOf),
+  ));
+  const clearTicks = () => { setTickedHits(new Set()); setHitMenu(null); };
+  /* A new search is a new set of hits; ticks on the old ones mean nothing. */
+  useEffect(() => { if (running) { setTickedHits(new Set()); setHitMenu(null); } }, [running]);
 
-  const toggleTick = (key: string) => setExportPicked(
-    ticked.includes(key) ? ticked.filter(k => k !== key) : [...ticked, key],
-  );
-  const toggleAllTicks = () => setExportPicked(allTicked ? [] : matchedKeys);
+  const podInfo = useCallback((name: string, namespace: string) => {
+    const p = pods.find(x => x.name === name && x.namespace === namespace);
+    return p ? { containers: p.containers.map(c => c.name), workload: p.workload?.name } : undefined;
+  }, [pods]);
+
+  /**
+   * Download for a set of hits: the lines around them, or the whole logs.
+   *
+   * The whole live log goes the way the pod list's Export goes, archive and
+   * all. Everything else is the host's "around" export: the log is fetched
+   * and only the windows around these hits are kept, one file per pod.
+   */
+  const download = useCallback((which: Picked[], spec: AroundSpec) => {
+    if (!which.length) return;
+    const live = livePods(which);
+    logUiEvent('dk8s.logs_export', {
+      kind: 'around', range: spec.kind === 'whole' ? 'whole' : `${spec.kind}:${spec.before}/${spec.after}`,
+      hits: which.length, podCount: new Set(which.map(p => p.match.pod)).size,
+      pods: [...new Set(which.map(p => p.match.pod))].slice(0, 25),
+    });
+    if (spec.kind === 'whole' && live.length) {
+      postMsg({
+        type: 'dk8s:exportLogs',
+        targets: live.map(t => ({ ...t, ...(podInfo(t.pod, t.namespace) ?? { containers: [] }) })),
+        options: {
+          range: { kind: 'all' }, slice: { kind: 'all' },
+          includePrevious: options.includePrevious, keepTimestamps: true,
+        },
+      });
+      const archived = which.filter(p => p.group.source === 'archive');
+      if (!archived.length) return;
+      which = archived;
+    }
+    postMsg({ type: 'dk8s:exportAround', groups: aroundGroups(which, podInfo), around: spec, keepTimestamps: true });
+  }, [podInfo, options.includePrevious]);
+
+  /** The ranges, as menu rows, for a set of hits. */
+  const rangeEntries = (which: Picked[], each: boolean): MenuEntry[] => {
+    const archiveOnly = which.every(p => p.group.source === 'archive');
+    const around = (n: number) => `${n.toLocaleString()} lines around ${each ? 'each' : 'this hit'}`;
+    return [
+      ...AROUND_CHOICES.map((n): MenuEntry => ({
+        kind: 'item', label: around(n), note: `±${n}`,
+        onPick: () => download(which, { kind: 'lines', before: n, after: n }),
+      })),
+      { kind: 'custom', minutes: minutesPossible(which), onPick: spec => { download(which, spec); setHitMenu(null); } },
+      { kind: 'sep' },
+      {
+        kind: 'item',
+        label: archiveOnly
+          ? (each ? 'Each whole file' : 'The whole file')
+          : (each ? 'Whole log of each pod' : 'Whole log of this pod'),
+        note: each
+          ? (n => `${n} pod${n === 1 ? '' : 's'}`)(new Set(which.map(p => p.match.pod)).size)
+          : 'all it holds',
+        onPick: () => download(which, { kind: 'whole' }),
+      },
+    ];
+  };
 
   const first = Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN);
   const last = Math.min(rows.length, Math.ceil((scrollTop + viewportH) / ROW_H) + OVERSCAN);
@@ -393,7 +496,15 @@ export function LogSearchModal({ onClose }: { onClose: () => void }) {
     // Not onClose(): that is the deliberate-exit path, which forgets where you
     // were. This one records it so the pod's Back returns to these results.
     useDk8sSearchStore.getState().jumpedToPod(scrollRef.current?.scrollTop ?? 0);
-    openDetail(pod, { from: { kind: 'search' } });
+    /*
+      Logs, at the line — not openDetail, which puts the pod back on the tab it
+      was last read on. A pod last left on Ports opened on Ports, and the hit
+      you clicked was nowhere on screen. A link to the line is what this is.
+    */
+    useK8sStore.getState().openPodLink(
+      { pod: m.pod, namespace: m.namespace, context: m.context, ts: m.ts, text: m.text },
+      { from: { kind: 'search' } },
+    );
   };
 
   // Reopened from a pod's Back — put the list back where it was. One frame
@@ -981,18 +1092,44 @@ export function LogSearchModal({ onClose }: { onClose: () => void }) {
                   radius as the two beside it — the row is one set of controls
                   and should look like one.
                 */}
-                <ButtonView
-                  label={allTicked ? 'Clear' : `Select all ${matchedKeys.length}`}
-                  size="sm" variant="secondary"
-                  iconLeft={allTicked
-                    ? <CloseCircleIcon size={IconSize.inline} />
-                    : <CheckCircleIcon size={IconSize.inline} />}
-                  onClick={toggleAllTicks}
-                  title={allTicked
-                    ? 'Untick every pod'
-                    : `Tick all ${matchedKeys.length} pods that matched`}
-                  style={BTN}
-                />
+                {/*
+                  What is ticked, and what can be done with it. Ticking is per
+                  hit — a pod's box ticks all of its hits — and Download… takes
+                  the lines around each of them, or the whole logs.
+                */}
+                {picks.length > 0 ? (
+                  <>
+                    <span style={{ color: ACCENT, fontWeight: 600, whiteSpace: 'nowrap' }}>{tickedLabel(picks)}</span>
+                    <ButtonView
+                      label="Download…"
+                      size="sm" variant="secondary"
+                      iconLeft={<FolderExportIcon size={IconSize.inline} />}
+                      onClick={(e: React.MouseEvent) => {
+                        const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                        setHitMenu({ x: r.left, y: r.bottom + 4, kind: 'sel' });
+                      }}
+                      title="Download the lines around each ticked hit, or the whole logs"
+                      style={{ ...BTN, ...softPrimary(ACCENT) }}
+                    />
+                    <ButtonView
+                      label="Clear"
+                      size="sm" variant="secondary"
+                      iconLeft={<CloseCircleIcon size={IconSize.inline} />}
+                      onClick={clearTicks}
+                      title="Untick every hit"
+                      style={BTN}
+                    />
+                  </>
+                ) : (
+                  <ButtonView
+                    label="Select all"
+                    size="sm" variant="secondary"
+                    iconLeft={<CheckCircleIcon size={IconSize.inline} />}
+                    onClick={tickAll}
+                    title="Tick every hit listed, to download the lines around them. Or right-click a hit."
+                    style={BTN}
+                  />
+                )}
                 {/*
                   Out of the dialog and onto a page.
 
@@ -1082,6 +1219,48 @@ export function LogSearchModal({ onClose }: { onClose: () => void }) {
 
         {exportOpen && (
           <ExportSearchModal pods={tickedPods} onClose={() => setExportOpen(false)} />
+        )}
+
+        {hitMenu?.kind === 'hit' && (
+          <HitDownloadMenu
+            x={hitMenu.x} y={hitMenu.y}
+            title={hitMenu.pick.group.source === 'archive' ? 'Download from this file' : 'Download from this pod'}
+            sub={`${hitMenu.pick.match.pod}${hitMenu.pick.match.ts !== undefined ? ` · ${time(hitMenu.pick.match.ts)}` : ''}${
+              hitMenu.pick.group.source === 'archive' ? ` · ${(hitMenu.pick.match as { file?: string }).file ?? ''}` : ''}`}
+            onClose={() => setHitMenu(null)}
+            entries={[
+              ...rangeEntries([hitMenu.pick], false),
+              ...(picks.length > 1 ? [
+                { kind: 'sep' } as MenuEntry,
+                {
+                  kind: 'item', label: `The ${picks.length} ticked hits, with their context`,
+                  note: `±${options.contextLines}, a file a pod`,
+                  disabled: options.contextLines <= 0,
+                  title: options.contextLines <= 0 ? 'The search kept no lines around its hits; pick a range above' : undefined,
+                  onPick: () => download(picks, { kind: 'lines', before: options.contextLines, after: options.contextLines }),
+                } as MenuEntry,
+              ] : []),
+              { kind: 'sep' },
+              { kind: 'item', label: hitMenu.pick.group.source === 'archive' ? 'Open the file at this line' : 'Open this pod\u2019s log at this line', onPick: () => jumpToPod(hitMenu.pick.match) },
+              { kind: 'item', label: 'Copy the line', onPick: () => copyText(hitMenu.pick.match.text) },
+            ]}
+          />
+        )}
+        {hitMenu?.kind === 'sel' && picks.length > 0 && (
+          <HitDownloadMenu
+            x={hitMenu.x} y={hitMenu.y}
+            title={`Download ${picks.length} ticked hit${picks.length === 1 ? '' : 's'}`}
+            sub="One file per pod, overlapping windows merged"
+            onClose={() => setHitMenu(null)}
+            entries={[
+              {
+                kind: 'item', label: 'Just the hits, with their context', note: `±${options.contextLines}`,
+                disabled: options.contextLines <= 0,
+                onPick: () => download(picks, { kind: 'lines', before: options.contextLines, after: options.contextLines }),
+              },
+              ...rangeEntries(picks, true),
+            ]}
+          />
         )}
 
         {/* The caps are stated where the counts are, so a truncated list is
@@ -1270,9 +1449,10 @@ export function LogSearchModal({ onClose }: { onClose: () => void }) {
                         {/* Ticking a pod must not also collapse it — the row
                             behind this is the expand/collapse target. */}
                         {r.matched > 0 && !r.error && (
-                          <span onClick={e => { e.stopPropagation(); toggleTick(gk); }}
+                          <span onClick={e => { e.stopPropagation(); toggleGroup(row.group); }}
+                                title="Tick every hit in this pod"
                                 className="flex items-center shrink-0">
-                            <CheckboxView checked={ticked.includes(gk)} size="xs"
+                            <CheckboxView checked={groupTicked(row.group)} size="xs"
                                           accentColor={ACCENT} onChange={() => {}} />
                           </span>
                         )}
@@ -1374,6 +1554,15 @@ export function LogSearchModal({ onClose }: { onClose: () => void }) {
                     );
                   }
 
+                  if (row.kind === 'gap') {
+                    /* Between blocks of context that do not touch, as grep's `--`. */
+                    return (
+                      <div key={row.key} aria-hidden className="flex items-center" style={{ height: ROW_H, paddingLeft: 26, paddingRight: 8 }}>
+                        <span className="flex-1" style={{ borderTop: '1px dashed var(--color-surface-border)' }} />
+                      </div>
+                    );
+                  }
+
                   if (row.kind === 'context') {
                     return (
                       <div key={row.key} className="px-2 truncate"
@@ -1384,18 +1573,32 @@ export function LogSearchModal({ onClose }: { onClose: () => void }) {
                   }
 
                   const m = row.match;
+                  const on = tickedHits.has(row.hit);
+                  const menuOn = hitMenu?.kind === 'hit' && hitMenu.hit === row.hit;
                   return (
                     <div
                       key={row.key}
                       onClick={() => jumpToPod(m)}
-                      className="flex gap-2 px-2 cursor-pointer hover:bg-[var(--color-surface-hover)]"
+                      onContextMenu={e => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setHitMenu({ x: e.clientX, y: e.clientY, kind: 'hit', hit: row.hit, pick: { group: row.group, match: m } });
+                      }}
+                      className="flex items-center gap-2 px-2 cursor-pointer hover:bg-[var(--color-surface-hover)]"
                       style={{
                         height: ROW_H,
-                        paddingLeft: 26,
+                        paddingLeft: 6,
                         borderLeft: `2px solid ${levelColor(m.level)}`,
+                        background: menuOn
+                          ? 'var(--color-surface-hover)'
+                          : on ? `color-mix(in srgb, ${ACCENT} 8%, transparent)` : undefined,
                       }}
-                      title="Open this pod's log"
+                      title="Open this pod's log. Right-click to download the lines around it."
                     >
+                      <span onClick={e => { e.stopPropagation(); toggleHit(row.hit); }}
+                            className="flex items-center shrink-0" style={{ width: 14 }}>
+                        <CheckboxView checked={on} size="xs" accentColor={ACCENT} onChange={() => {}} />
+                      </span>
                       <span className="shrink-0" style={{ color: 'var(--color-text-muted)', opacity: 0.7 }}>
                         {time(m.ts)}
                       </span>

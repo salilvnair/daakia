@@ -76,6 +76,7 @@ import {
   handleDk8sPinNamespace, handleDk8sUnpinNamespace,
   handleDk8sUseContexts, handleDk8sSetTargets, handleDk8sExportLogs,
   handleDk8sExportSearch,
+  handleDk8sExportAround,
   handleDk8sLogsOpen, handleDk8sLogsClose, handleDk8sDescribe,
   handleDk8sShell, handleDk8sProbePod, handleDk8sMarkRuntime, handleDk8sAsk,
   handleDk8sCollect, handleDk8sAnalyze, handleDk8sRevealArtifacts,
@@ -177,7 +178,7 @@ import {
 import {
   handlePyProbe, handlePyPods, handlePyRun, handlePyStop, handlePyEndSession,
   handlePyDebugStart, handlePyDebugCmd, handlePyDebugConsole, handlePyDebugBreakpoints,
-  handlePyDebugWatches, handlePyDebugStop, handlePyDebugEval, handlePyIntel, handlePyConn,
+  handlePyDebugWatches, handlePyDebugStop, handlePyDebugEval, handlePyIntel, handlePyConn, handlePyConnTargets,
   handlePyScriptsList, handlePyScriptsSave, handlePyScriptsDelete,
 } from '../src/panel/main/handlers/python-handler';
 import {
@@ -507,6 +508,9 @@ export async function routeMessage(msg: { type: string; [key: string]: unknown }
     case 'dk8s:exportSearch':
       await handleDk8sExportSearch(msg, post);
       break;
+    case 'dk8s:exportAround':
+      await handleDk8sExportAround(msg, post);
+      break;
 
     /*
       Five messages the webview has always sent and this mirror never answered.
@@ -788,6 +792,9 @@ export async function routeMessage(msg: { type: string; [key: string]: unknown }
       break;
     case 'py:conn':
       void handlePyConn(msg, post);
+      break;
+    case 'py:conn:targets':
+      void handlePyConnTargets(msg, post);
       break;
     case 'py:debug:stop':
       handlePyDebugStop(msg, post);

@@ -12,7 +12,7 @@ import {
 import {
   handlePyProbe, handlePyPods, handlePyRun, handlePyStop, handlePyEndSession,
   handlePyDebugStart, handlePyDebugCmd, handlePyDebugConsole, handlePyDebugBreakpoints,
-  handlePyDebugWatches, handlePyDebugStop, handlePyDebugEval, handlePyIntel, handlePyConn,
+  handlePyDebugWatches, handlePyDebugStop, handlePyDebugEval, handlePyIntel, handlePyConn, handlePyConnTargets,
   handlePyScriptsList, handlePyScriptsSave, handlePyScriptsDelete, disposePython,
 } from './handlers/python-handler';
 import {
@@ -133,6 +133,7 @@ import {
   handleDk8sPinNamespace, handleDk8sUnpinNamespace,
   handleDk8sUseContexts, handleDk8sSetTargets, handleDk8sExportLogs,
   handleDk8sExportSearch,
+  handleDk8sExportAround,
   handleDk8sLogsOpen,
   handleDk8sLogsClose,
   handleDk8sDescribe,
@@ -703,6 +704,9 @@ export class MainPanel {
       case 'dk8s:exportSearch':
         handleDk8sExportSearch(msg, this._post);
         break;
+      case 'dk8s:exportAround':
+        void handleDk8sExportAround(msg, this._post);
+        break;
       case 'dk8s:namespaces':
         handleDk8sNamespaces(msg, this._post);
         break;
@@ -944,6 +948,9 @@ export class MainPanel {
         break;
       case 'py:conn':
         void handlePyConn(msg, this._post);
+        break;
+      case 'py:conn:targets':
+        void handlePyConnTargets(msg, this._post);
         break;
       case 'py:debug:stop':
         handlePyDebugStop(msg, this._post);

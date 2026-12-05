@@ -5,7 +5,8 @@ import type { GrpcStreamMessage } from '../../store/tabs-store';
 import { RequestProgressOverlay } from '../shared';
 import { ScriptResultsView } from '../shared/display/ScriptResultsView';
 import { cancelRequest } from '../../services/request';
-import { ArrowUpIcon, ArrowDownIcon, WandIcon } from '../../icons';
+import { ArrowUpIcon, ArrowDownIcon } from '../../icons';
+import { BodyFormatBar, useBodyWrap } from '../shared/controls/BodyFormatBar';
 import { AiAssistPopover, type AssistMode } from '../ai/AiAssistPopover';
 import { AiResponseActionsMenu } from '../rest/response/AiResponseActionsMenu';
 import { AiResponsePatternLearning } from '../ai/AiResponsePatternLearning';
@@ -36,6 +37,7 @@ const responseTabs: TabItem[] = [
  */
 export function GrpcResponsePanel() {
   const activeTab = useTabsStore(s => s.tabs.find(t => t.id === s.activeTabId));
+  const wrap = useBodyWrap();
   /* Right-click → Compare with clipboard. */
   const comparableRef = useRef<HTMLDivElement>(null);
   useComparable(comparableRef, 'gRPC response', () => activeTab?.response?.body ?? '');
@@ -189,14 +191,7 @@ export function GrpcResponsePanel() {
             <div className="flex items-center justify-between px-3 py-1 border-b border-[var(--color-surface-border)] flex-shrink-0">
               <span className="text-[11px] font-medium" style={{ color: 'var(--color-text-muted)' }}>Response Body</span>
               <div className="flex items-center gap-1">
-                <IconButtonView
-                  icon={<WandIcon size={12} />}
-                  size="sm"
-                  title="Prettify JSON"
-                  onClick={() => {
-                    try { setDisplayBody(JSON.stringify(JSON.parse(displayBody), null, 2)); } catch { /* invalid JSON */ }
-                  }}
-                />
+                <BodyFormatBar language="json" value={displayBody} onChange={setDisplayBody} accentColor={ACCENT} />
                 <CopyButtonView text={response.body || ''} size="sm" />
               </div>
             </div>
@@ -205,6 +200,7 @@ export function GrpcResponsePanel() {
                 value={displayBody}
                 onChange={setDisplayBody}
                 language="json"
+                wordWrap={wrap}
                 className="h-full"
               />
             </div>

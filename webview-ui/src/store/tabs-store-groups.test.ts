@@ -64,4 +64,21 @@ describe('tab store: groups and closed tabs together', () => {
     expect(st().tabs.find(t => t.id === a)?.groupId).toBe(g);
     expect(st().closedTabs).toEqual([]);
   });
+
+  it('does not list a closed tab that is open again, nor the same thing twice', () => {
+    st().addTab({ protocol: 'rest', name: 'Keep' });
+    st().openSettingsTab();
+    const first = st().activeTabId;
+    st().closeTab(first);
+    expect(st().closedTabs.map(t => t.type)).toEqual(['settings']);
+    // Settings again, from the rail: a new tab, the same thing.
+    st().openSettingsTab();
+    expect(st().activeTabId).not.toBe(first);
+    expect(st().closedTabs).toEqual([]);
+    // Closed a second time: one Settings row, not two.
+    st().closeTab(st().activeTabId);
+    st().openSettingsTab();
+    st().closeTab(st().activeTabId);
+    expect(st().closedTabs.filter(t => t.type === 'settings')).toHaveLength(1);
+  });
 });

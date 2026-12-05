@@ -10,26 +10,11 @@ import { AiResponseActionsMenu } from '../rest/response/AiResponseActionsMenu';
 import { AiResponsePatternLearning } from '../ai/AiResponsePatternLearning';
 import { AiSmartRetryAdvisor } from '../ai/AiSmartRetryAdvisor';
 import { useAiFeaturesStore } from '../../store/ai-features-store';
-import { WandIcon } from '../../icons';
+import { BodyFormatBar, useBodyWrap } from '../shared/controls/BodyFormatBar';
 import { EditorView, CopyButtonView, TabView, IconButtonView, AIButtonView, type TabItem } from '@salilvnair/dui';
 import { useComparable } from '../../services/compare/comparable-registry';
 
 const ACCENT = 'var(--color-protocol-soap)';
-
-function prettifyXml(xml: string): string {
-  const INDENT = '  ';
-  let depth = 0;
-  let result = '';
-  const tokens = xml.replace(/>\s*</g, '><').split(/(?<=>)(?=<)/);
-  for (const token of tokens) {
-    const isClosing = /^<\//.test(token);
-    const isSelfClosing = /\/>$/.test(token) || /^<!/.test(token) || /^<\?/.test(token);
-    if (isClosing) depth = Math.max(0, depth - 1);
-    result += INDENT.repeat(depth) + token.trim() + '\n';
-    if (!isClosing && !isSelfClosing && /^<[^/!?]/.test(token)) depth++;
-  }
-  return result.trimEnd();
-}
 
 const responseTabs: TabItem[] = [
   { id: 'body', label: 'Body' },
@@ -39,6 +24,7 @@ const responseTabs: TabItem[] = [
 
 export function SoapResponsePanel() {
   const activeTab = useTabsStore(s => s.tabs.find(t => t.id === s.activeTabId));
+  const wrap = useBodyWrap();
   /* Right-click → Compare with clipboard. */
   const comparableRef = useRef<HTMLDivElement>(null);
   useComparable(comparableRef, 'SOAP response', () => activeTab?.response?.body ?? '');
@@ -216,14 +202,7 @@ export function SoapResponsePanel() {
             <div className="flex items-center justify-between px-3 py-1 border-b border-[var(--color-surface-border)]">
               <span className="text-[11px] font-medium text-[var(--color-text-muted)]">Response Body</span>
               <div className="flex items-center gap-1">
-                <IconButtonView
-                  icon={<WandIcon size={12} />}
-                  size="sm"
-                  title="Prettify XML"
-                  onClick={() => {
-                    try { setDisplayBody(prettifyXml(displayBody)); } catch { /* malformed XML */ }
-                  }}
-                />
+                <BodyFormatBar language="xml" value={displayBody} onChange={setDisplayBody} accentColor={ACCENT} />
                 <CopyButtonView text={response.body || ''} accentColor="var(--color-success)" />
               </div>
             </div>
@@ -232,6 +211,7 @@ export function SoapResponsePanel() {
                 value={displayBody}
                 onChange={setDisplayBody}
                 language="xml"
+                wordWrap={wrap}
                 height="100%"
               />
             </div>

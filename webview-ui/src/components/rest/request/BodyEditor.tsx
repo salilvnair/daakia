@@ -1,11 +1,11 @@
 import { useState, useRef } from 'react';
-import { formatJsonWithTemplates } from '../../../services/template/format-json';
 import { useTabsStore } from '../../../store/tabs-store';
 import { useToastStore } from '../../../store/toast-store';
 import { useAiFeaturesStore } from '../../../store/ai-features-store';
 import { FormDataTable, ConfirmDialog, KeyValueTable } from '../../shared';
 import { SelectInputView, EditorView, type EditorLanguage } from '@salilvnair/dui';
-import { TrashIcon, BulkEditIcon, PlusIcon, SparkleIcon, WandIcon, FileUploadIcon, DiceIcon } from '../../../icons';
+import { TrashIcon, BulkEditIcon, PlusIcon, SparkleIcon, FileUploadIcon, DiceIcon } from '../../../icons';
+import { BodyFormatBar, useBodyWrap } from '../../shared/controls/BodyFormatBar';
 import { IconButtonView } from '@salilvnair/dui';
 import { AiBodyGenerate, type AiBodyGenerateHandle } from '../../ai/AiBodyGenerate';
 import { AiDataGeneratorModal } from '../../ai/AiDataGeneratorModal';
@@ -25,6 +25,7 @@ export function BodyEditor({ tab, showFuzzer, onCloseFuzzer }: BodyEditorProps) 
   const { updateTab } = useTabsStore();
   const { addToast } = useToastStore();
   const aiEnabled = useAiFeaturesStore(s => s.isEnabled);
+  const wrap = useBodyWrap();
   const [bulkEdit, setBulkEdit] = useState(false);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const bulkTextRef = useRef('');
@@ -67,24 +68,6 @@ export function BodyEditor({ tab, showFuzzer, onCloseFuzzer }: BodyEditorProps) 
     }
     setShowClearConfirm(false);
     setBulkEdit(false);
-  };
-
-  const handlePrettify = () => {
-    /*
-      Gated on the same thing the button is.
-
-      The button renders when the EDITOR LANGUAGE is json, and this used to
-      run only when the body MODE was json — and a body with content type
-      application/json sits in mode `raw`. So the common case was a visible
-      Prettify button that did nothing at all, silently, which is how it was
-      reported.
-    */
-    if (editorLanguage !== 'json') return;
-    const formatted = formatJsonWithTemplates(tab.bodyRaw);
-    /* Null means it is not JSON even once the templates are accounted for.
-       Leave the text alone rather than mangle a body somebody is mid-way
-       through writing. */
-    if (formatted !== null) updateTab(tab.id, { bodyRaw: formatted });
   };
 
   const toBulkText = () =>
@@ -186,14 +169,14 @@ export function BodyEditor({ tab, showFuzzer, onCloseFuzzer }: BodyEditorProps) 
             )}
             {isCodeMode && (
               <>
-                {editorLanguage === 'json' && (
-                  <IconButtonView
-                    icon={<WandIcon size={14} />}
-                    size="md"
-                    tooltip="Prettify"
-                    onClick={handlePrettify}
-                  />
-                )}
+                {/* Keyed on the EDITOR language, not the body mode: a body with
+                    content type application/json sits in mode `raw`, and the
+                    old Prettify, keyed on the mode, did nothing there. */}
+                <BodyFormatBar
+                  language={editorLanguage}
+                  value={tab.bodyRaw}
+                  onChange={(v) => updateTab(tab.id, { bodyRaw: v })}
+                />
                 {aiEnabled('bodyGenerator') && (
                   <IconButtonView
                     icon={<SparkleIcon size={14} />}
@@ -261,6 +244,7 @@ export function BodyEditor({ tab, showFuzzer, onCloseFuzzer }: BodyEditorProps) 
             language={editorLanguage}
             placeholder={CONTENT_TYPE_PLACEHOLDER[contentType] ?? 'Raw Request Body'}
             height="100%"
+            wordWrap={wrap}
             bordered
           />
         </div>

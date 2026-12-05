@@ -40,6 +40,8 @@ export interface GeneralAppSettings {
   keymap: KeymapOverrides;
   /** What the New scratchpad shortcut makes — chosen beside it in Settings → Keymap. */
   newScratchpadType: 'json' | 'xml' | 'yml' | 'sql' | 'txt';
+  /** Wrap long lines in body editors — one choice for every protocol, set from the Wrap toggle beside Format. */
+  bodyWordWrap: boolean;
 }
 
 const DEFAULTS: GeneralAppSettings = {
@@ -56,6 +58,7 @@ const DEFAULTS: GeneralAppSettings = {
   proxy: { mode: 'none' },
   keymap: {},
   newScratchpadType: 'json',
+  bodyWordWrap: false,
 };
 
 interface AppSettingsState {

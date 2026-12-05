@@ -56,6 +56,9 @@ export const SHORTCUT_CATALOG: ShortcutMeta[] = [
   { id: 'app.import-collection',    label: 'Import collection',        category: 'Collections' },
   { id: 'app.scan-code',            label: 'Scan code for requests',   category: 'Collections' },
 
+  // ── Dk8s ──
+  { id: 'dk8s.all-pods',            label: 'All pods, from a pod',     category: 'Dk8s' },
+
   // ── Mock Server ──
   { id: 'mock.toggle-log',          label: 'Toggle request log',       category: 'Mock Server' },
 
@@ -68,7 +71,7 @@ export const SHORTCUT_CATALOG: ShortcutMeta[] = [
   { id: 'debug.stepOut',            label: 'Step out',                 category: 'Debugger' },
 ];
 
-export const CATEGORY_ORDER = ['General', 'Request', 'Tabs', 'Scratchpads', 'Collections', 'Mock Server', 'Debugger', 'Other'];
+export const CATEGORY_ORDER = ['General', 'Request', 'Tabs', 'Scratchpads', 'Collections', 'Dk8s', 'Mock Server', 'Debugger', 'Other'];
 
 /**
  * Editing shortcuts handled natively by the focused input/editor rather than by our global

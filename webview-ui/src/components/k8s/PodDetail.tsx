@@ -5,10 +5,10 @@
  * activity here, not a peek, and a 380px drawer turns every stack trace into a
  * horizontal scroll. Escape and the back arrow return to the grid.
  */
-import { useCallback, useEffect } from 'react';
+import { useEffect } from 'react';
 import {
-  CloseIcon, TerminalIcon, FileTextIcon, CodeIcon, StethoscopeIcon,
-  SparkleIcon, ChevronLeftIcon, LayersIcon, LockIcon, FolderOpenIcon, BracesIcon, PythonIcon, PortForwardIcon,
+  CloseIcon, TerminalIcon, FileTextIcon, CodeIcon, StethoscopeIcon, WifiIcon,
+  SparkleIcon, LayersIcon, LockIcon, FolderOpenIcon, BracesIcon, PythonIcon, PortForwardIcon,
 } from '../../icons';
 import { LoggersTab, scopeOf } from './LoggersTab';
 import { AskLogTab } from './AskLogTab';
@@ -16,13 +16,12 @@ import { usePatternsFor, useLoggersFor } from '../../store/dk8s-logger-store';
 import { LOGGERS } from './tone';
 import { CopyButtonView, IconSize, TableSkeletonView } from '@salilvnair/dui';
 import { useK8sStore, type DetailTab } from '../../store/k8s-store';
-import { useTabsStore } from '../../store/tabs-store';
 import { useDk8sAiStore } from '../../store/dk8s-ai-store';
-import { useDk8sSearchStore } from '../../store/dk8s-search-store';
 import { severityOf, severityColor, shortAge, restartLabel } from './pod-view';
 import { LogViewer } from './LogViewer';
 import { AiSplit } from './AiAnswerPanel';
 import { DoctorTab } from './DoctorTab';
+import { ConnectivityTab } from './ConnectivityTab';
 import { ExplorerTab } from './ExplorerTab';
 import { AccessTab } from './AccessTab';
 import { PodTerminal } from './PodTerminal';
@@ -33,6 +32,7 @@ import { PythonTab } from './python/PythonTab';
 import { PortsTab } from './PortsTab';
 import { usePortForwardStore, forwardsFor, isUp } from '../../store/dk8s-port-forward-store';
 import { PythonHeaderChips } from './python/PythonHeaderChips';
+import { PodNav, usePodBack } from './PodNav';
 
 import { ACCENT } from './tone';
 import { AI as AI_ACCENT } from './tone';
@@ -75,6 +75,12 @@ const TABS: {
   { id: 'ask', label: 'Ask the log', Icon: SparkleIcon, needs: 'logs' },
   { id: 'terminal', label: 'Terminal', Icon: TerminalIcon, needs: 'exec' },
   { id: 'doctor', label: 'Doctor', Icon: StethoscopeIcon, needs: 'exec' },
+  /*
+    Can this pod reach its database, its broker, the API it calls? Beside
+    Doctor, because it is the other question asked when a pod is unwell. Every
+    check is one exec with the container's own python.
+  */
+  { id: 'connectivity', label: 'Connectivity', Icon: WifiIcon, needs: 'exec' },
   /*
     A script is copied in and run with `kubectl exec`, and the debugger is
     pdb over the same exec channel the Terminal uses — so it needs exactly
@@ -231,12 +237,12 @@ function YamlPane({ text, busy }: { text?: string; busy: boolean }) {
 /** What Back says it returns to, by the tab it returns to. */
 const TAB_NAME: Record<DetailTab, string> = {
   overview: 'Overview', logs: 'Logs', loggers: 'Loggers', ask: 'Ask the log', terminal: 'Terminal',
-  doctor: 'Doctor', python: 'Python', explorer: 'Explorer', ports: 'Ports', yaml: 'YAML', describe: 'Describe', access: 'Access',
+  doctor: 'Doctor', connectivity: 'Connectivity', python: 'Python', explorer: 'Explorer', ports: 'Ports', yaml: 'YAML', describe: 'Describe', access: 'Access',
 };
 
 export function PodDetail() {
   const {
-    detail, detailTab, setDetailTab, closeDetail, explorerPath, explorerHighlight,
+    detail, detailTab, setDetailTab, explorerPath, explorerHighlight,
     describeText, yamlText, describeBusy, runtime,
     openShell, shellNotice, dismissShellNotice,
     logContainer, setLogContainer,
@@ -251,35 +257,8 @@ export function PodDetail() {
    * you left off; otherwise it does what it always did.
    */
   const access = useK8sStore(s => s.access);
-  const cameFromSearch = useDk8sSearchStore(s => s.cameFromSearch);
-  const returnToSearch = useDk8sSearchStore(s => s.returnToSearch);
-  /* Back walks the way the reader came — see `navBack`. */
-  const navTop = useK8sStore(s => s.navBack[s.navBack.length - 1]);
-  const appTabs = useTabsStore(s => s.tabs);
-  const goBack = useCallback(() => {
-    for (;;) {
-      const entry = useK8sStore.getState().popNav();
-      if (!entry) {
-        closeDetail();
-        if (cameFromSearch) returnToSearch();
-        return;
-      }
-      if (entry.kind === 'search') { closeDetail(); returnToSearch(); return; }
-      if (entry.kind === 'app') {
-        const tabs = useTabsStore.getState();
-        if (tabs.tabs.some(t => t.id === entry.tabId)) { tabs.setActiveTab(entry.tabId); return; }
-        continue; /* that Daakia tab has since been closed — the place before it */
-      }
-      return; /* a pod or the grid — popNav opened it */
-    }
-  }, [closeDetail, cameFromSearch, returnToSearch]);
-  const backTitle = !navTop ? (cameFromSearch ? 'Back to search results' : 'Back to pods')
-    : navTop.kind === 'pods' ? 'Back to pods'
-    : navTop.kind === 'search' ? 'Back to search results'
-    : navTop.kind === 'app' ? `Back to ${appTabs.find(t => t.id === navTop.tabId)?.name ?? 'the previous tab'}`
-    : detail && navTop.pod.name === detail.name && navTop.pod.namespace === detail.namespace
-      ? `Back to ${TAB_NAME[navTop.tab]}`
-      : `Back to ${navTop.pod.name} · ${TAB_NAME[navTop.tab]}`;
+  /* Back walks the way the reader came, leaving the pod — see `PodNav`. */
+  const { goBack, cameFromSearch } = usePodBack();
 
   const aiOpen = useDk8sAiStore(s => s.open);
   const openAi = useDk8sAiStore(s => s.openPanel);
@@ -329,11 +308,7 @@ export function PodDetail() {
              borderBottom: '1px solid var(--color-surface-border)',
              background: `linear-gradient(to right, color-mix(in srgb, ${color} 8%, transparent), transparent 60%)`,
            }}>
-        <button type="button" onClick={goBack}
-                title={backTitle}
-                className="p-1 rounded cursor-pointer border-none bg-transparent">
-          <ChevronLeftIcon size={IconSize.nav} color="var(--color-text-secondary)" />
-        </button>
+        <PodNav tabName={t => TAB_NAME[t]} />
 
         <span style={{ width: 7, height: 7, borderRadius: 7, background: color, boxShadow: `0 0 8px ${color}` }} />
 
@@ -508,6 +483,7 @@ export function PodDetail() {
                 {detailTab === 'describe' && <DescribePane text={describeText} busy={describeBusy} />}
                 {detailTab === 'yaml' && <YamlPane text={yamlText} busy={describeBusy} />}
                 {detailTab === 'doctor' && <DoctorTab />}
+                {detailTab === 'connectivity' && <ConnectivityTab />}
                 {detailTab === 'python' && <PythonTab />}
                 {detailTab === 'ports' && <PortsTab />}
                 {detailTab === 'explorer' && detail?.context && (

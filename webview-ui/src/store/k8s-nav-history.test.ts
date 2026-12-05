@@ -14,21 +14,35 @@ const here = () => {
 describe('Back walks the way the reader came', () => {
   beforeEach(() => useK8sStore.setState({ detail: undefined, navBack: [] }));
 
-  it('tab to tab, pod to pod, and back to the grid', () => {
+  it('tabs inside a pod are not places: Back leaves the pod', () => {
     const k = () => useK8sStore.getState();
     k().openDetail(pod('a'));
     k().setDetailTab('logs', { noHistory: true });
-    k().setDetailTab('ask');
-    k().setDetailTab('logs');         // a cited line, from Ask the log
+    k().setDetailTab('doctor');
+    k().setDetailTab('python');
+    k().setDetailTab('ask');           // three tabs, none of them a step
     k().openDetail(pod('b'));          // Follow, into another pod
-    k().setDetailTab('logs', { noHistory: true });
+    k().setDetailTab('ports');
 
-    expect(here()).toBe('b/logs');
-    k().popNav(); expect(here()).toBe('a/logs');
-    k().popNav(); expect(here()).toBe('a/ask');
-    k().popNav(); expect(here()).toBe('a/logs');
+    expect(here()).toBe('b/ports');
+    k().popNav(); expect(here()).toBe('a/ask');   // the pod, on the tab it was left on
     k().popNav(); expect(here()).toBe('pods');
     expect(k().popNav()).toBeUndefined();
+  });
+
+  it('jumps straight to an older place, and All pods goes home with nothing behind it', () => {
+    const k = () => useK8sStore.getState();
+    k().openDetail(pod('a'));
+    k().openDetail(pod('b'));
+    k().openDetail(pod('c'));
+    expect(k().navBack.map(e => e.kind === 'pod' ? e.pod.name : e.kind)).toEqual(['pods', 'a', 'b']);
+    k().popNavTo(1);
+    expect(here()).toBe('a/' + k().detailTab);
+    expect(k().navBack.map(e => e.kind)).toEqual(['pods']);
+    k().openDetail(pod('c'));
+    k().goAllPods();
+    expect(here()).toBe('pods');
+    expect(k().navBack).toEqual([]);
   });
 
   it('remembers another Daakia tab, or the search results, when told', () => {
