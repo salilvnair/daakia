@@ -49,6 +49,17 @@ export interface Release {
  */
 export const RELEASES: Release[] = [
   {
+    version: '3.4.6',
+    date: '2026-12-05',
+    headline: 'Share a workspace with more than one team: Git Sync takes your own remote and any number of team remotes, you pick which ones each workspace goes to, and one sync syncs them all. And a tab list you can search.',
+    lines: [
+      { kind: 'feature', area: 'Git Sync', text: 'Team remotes beside your own: add a team\'s repo by URL and branch, as many as you belong to. Each card shows who is on it, what is shared both ways, when it last synced and why it failed if it did.' },
+      { kind: 'feature', area: 'Workspaces', text: 'Share asks where: a box per remote with how many people are on it, and what changes on the next sync. Your own remote, one team, several, or none.' },
+      { kind: 'feature', area: 'Git Sync', text: 'Sync now syncs every remote in turn; one that fails does not stop the others. A team remote gets your profile and the workspaces shared to it, never your private ones.' },
+      { kind: 'feature', area: 'Tabs', text: 'The tab list has a search box, each tab\'s host and when it was last in front, tabs listed under their group, and the tabs you recently closed, one click to reopen.' },
+    ],
+  },
+  {
     version: '3.4.5',
     date: '2026-11-21',
     headline: 'Headers bulk edit that finishes your lines like a URL bar, Add all that adds all, a connectivity test that can POST or just open a port, and a pod file search that walks with the pod\'s own python.',

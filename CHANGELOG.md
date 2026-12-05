@@ -4,6 +4,46 @@ All notable changes to the Daakia API Client extension are documented here.
 
 ---
 
+## [3.4.6] — 2026-12-05
+
+Share a workspace with more than one team: Git Sync takes your own remote and
+any number of team remotes, you tick which ones each workspace goes to, and
+one sync syncs them all. And a tab list you can search, with what you closed.
+
+### Added
+
+- **Team remotes in Git Sync.** Beside your own remote, add a team's repo by
+  its URL and branch — as many as you belong to. Each shows as a card under
+  "Remotes and teams": who is on it, what you share there and what they share
+  with you, when it last synced, and the error if it did not. Connect, Edit
+  and Leave on each; leaving deletes the local copy and takes your shared
+  workspaces off it.
+- **Choose where a workspace is shared.** Share on a workspace opens a dialog
+  with a box per remote and how many people are on it. Tick one team, several,
+  your own remote, or none; it says what changes on the next sync and how many
+  people will see it read-only. The button then reads "Shared with Platform
+  team", or "Shared with 2 teams".
+- **Sync all.** Sync now syncs your own remote and every team remote in turn,
+  and says how many of them synced; a remote that fails does
+  not stop the others. A team remote gets your profile and the workspaces
+  shared to it — never your private ones.
+- **Teammates grouped by team** in the workspace menu once you share with
+  more than one, and a chip on each of your workspaces naming where it goes.
+- **Search the tab list.** The tab list menu opens with a search box that
+  matches names, URLs and methods, and shows each tab with its protocol, its
+  host and when it was last in front. Tabs in a group are listed under the group.
+- **Recently closed** in the tab list: click one to reopen it. Both sections
+  fold, and the list can be walked with the arrow keys.
+- **Group tabs by protocol** and **Manage workspaces** at the top of the tab
+  list.
+
+### Changed
+
+- A workspace shared before this release keeps going to your own remote, as
+  it did.
+
+---
+
 ## [3.4.5] — 2026-11-21
 
 Headers bulk edit that finishes your lines like a URL bar, Add all that adds
