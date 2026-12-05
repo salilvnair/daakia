@@ -6,6 +6,7 @@ import { newTabLikeActive } from '../../services/keyboard/new-tab-like-active';
 import { collectionName } from '../../services/tabs/collection-name';
 import { TabGroupChip } from './TabGroupChip';
 import { AllTabsMenu, type ListedTab } from './AllTabsMenu';
+import { tabHost } from './tab-search';
 import { TabHoverCard } from './TabHoverCard';
 import './tab-strip.css';
 import { useEnvStore, GLOBAL_ENV_ID } from '../../store/env-store';
@@ -110,7 +111,8 @@ export function TabBar({ requestAccentColor, onEnvironmentsClick }: TabBarProps)
   const { tabs: allTabs, activeTabId, activeProtocol, setActiveTab, closeTab, addTab, updateTab, duplicateTab, closeOtherTabs, closeAllTabs, closeTabsToRight, closeTabsToLeft, closeSavedTabs, pinTab, unpinTab } = useTabsStore();
   const tabGroups = useTabsStore(s => s.tabGroups);
   const closedTabs = useTabsStore(s => s.closedTabs);
-  const recentTabIds = useTabsStore(s => s.recentTabIds);
+  const tabSeenAt = useTabsStore(s => s.tabSeenAt);
+  const tabClosedAt = useTabsStore(s => s.tabClosedAt);
   const { createTabGroup, moveTabToGroup, renameTabGroup, recolorTabGroup, toggleTabGroup, ungroupTabGroup, closeTabGroup,
     groupTabsBy, ungroupAllTabs, moveTabGroup, dropTab, reopenClosedTab } = useTabsStore.getState();
   const { environments, activeEnvId, setActiveEnvironment, requestEditEnv } = useEnvStore();
@@ -599,7 +601,12 @@ export function TabBar({ requestAccentColor, onEnvironmentsClick }: TabBarProps)
   const tabLabel = (tab: RequestTab) => (tab.type === 'settings' ? 'Settings' : tab.type === 'mock-server' ? 'Mock Server' : tab.type === 'state-machine' ? 'State Machine' : (tab.name || tab.url || 'Untitled'));
 
   /* The list wants every tab, filter or not: it is how you find what the filter hides. */
-  const listed = (t: RequestTab): ListedTab => ({ id: t.id, name: tabLabel(t), groupId: t.groupId, pinned: t.pinned, searchText: `${tabLabel(t)} ${t.url ?? ''} ${t.method ?? ''}` });
+  const listed = (t: RequestTab, at?: number): ListedTab => ({
+    id: t.id, name: tabLabel(t), groupId: t.groupId, pinned: t.pinned,
+    searchText: `${tabLabel(t)} ${t.url ?? ''} ${t.method ?? ''}`,
+    host: t.type === 'request' ? tabHost(t.url) || undefined : undefined,
+    at,
+  });
   const closeGroupAsked = (groupId: string) => {
     if (allTabs.some(t => t.groupId === groupId && t.dirty)) setConfirmCloseGroupId(groupId);
     else closeTabGroup(groupId);
@@ -995,16 +1002,17 @@ export function TabBar({ requestAccentColor, onEnvironmentsClick }: TabBarProps)
     {allTabsAnchor && (
       <AllTabsMenu
         anchor={allTabsAnchor}
-        tabs={allTabs.map(listed)}
+        tabs={allTabs.map(t => listed(t, tabSeenAt[t.id]))}
         groups={tabGroups}
-        recentIds={recentTabIds}
-        closed={closedTabs.map(listed)}
+        closed={closedTabs.map(t => listed(t, tabClosedAt[t.id]))}
         activeTabId={activeTabId}
         renderBadge={id => { const t = allTabs.find(x => x.id === id) ?? closedTabs.find(x => x.id === id); return t ? badgeFor(t) : null; }}
         onPick={id => { setActiveTab(id); setAllTabsAnchor(null); }}
         onCloseTab={id => handleClose(id)}
         onReopen={id => { reopenClosedTab(id); setAllTabsAnchor(null); }}
         onDismiss={() => setAllTabsAnchor(null)}
+        onGroupByProtocol={() => groupTabsBy('protocol')}
+        onManageWorkspaces={() => useTabsStore.getState().openWorkspaceTab()}
       />
     )}
 

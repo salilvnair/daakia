@@ -106,6 +106,7 @@ import { archiveHistoryEntry, archiveHistoryBatch } from '../src/services/bin';
 import {
   handleGitSyncGetSettings, handleGitSyncSaveSettings, handleGitSyncGetStatus, handleGitSyncInit,
   handleGitSyncNow, handleGitSyncExportOnly, handleGitSyncImportOnly, handleGitSyncSetIdentity,
+  handleGitSyncAddTeam, handleGitSyncUpdateTeam, handleGitSyncRemoveTeam, handleGitSyncConnectTeam,
   handleDk8sTeamPrefs,
 } from '../src/panel/main/handlers/git-sync-handler';
 import {
@@ -288,6 +289,19 @@ export async function routeMessage(msg: { type: string; [key: string]: unknown }
       break;
     case 'gitSync:dk8sTeamPrefs':
       handleDk8sTeamPrefs(post);
+      break;
+    case 'gitSync:addTeam':
+      await handleGitSyncAddTeam(msg as { team?: unknown }, post);
+      break;
+    case 'gitSync:updateTeam':
+      await handleGitSyncUpdateTeam(msg as { id?: string; team?: unknown }, post);
+      break;
+    case 'gitSync:removeTeam':
+      handleGitSyncRemoveTeam(msg as { id?: string }, post);
+      broadcastSyncedData(post);
+      break;
+    case 'gitSync:connectTeam':
+      await handleGitSyncConnectTeam(msg as { id?: string }, post);
       break;
     case 'themes:save':
       handleSaveTheme(msg, post);

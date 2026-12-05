@@ -609,6 +609,10 @@ interface TabsState {
   closedTabs: RequestTab[];
   /** Tab ids, most recently in front first — the tab list's Recently used. */
   recentTabIds: string[];
+  /** When each tab was last in front, by id — "2m ago" in the tab list. Not saved. */
+  tabSeenAt: Record<string, number>;
+  /** When each tab in `closedTabs` was closed, by id. Not saved. */
+  tabClosedAt: Record<string, number>;
   previousTabId: string;
 
   // Actions
@@ -714,6 +718,8 @@ export const useTabsStore = create<TabsState>((set, get) => {
     tabGroups: [],
     closedTabs: [],
     recentTabIds: [],
+    tabSeenAt: {},
+    tabClosedAt: {},
 
     addTab: (partial) => {
       const { activeEnvId } = useEnvStore.getState();
@@ -1282,11 +1288,27 @@ useTabsStore.subscribe((s, prev) => {
     const now = new Set(s.tabs.map(t => t.id));
     const gone = prev.tabs.filter(t => !now.has(t.id) && !(t.type === 'scratchpad' && !t.scratchpadId))
       .map(t => ({ ...t, response: null, loading: false }));
-    if (gone.length) patch.closedTabs = [...gone.reverse(), ...s.closedTabs.filter(c => !now.has(c.id))].slice(0, CLOSED_KEPT);
+    if (gone.length) {
+      patch.closedTabs = [...gone.reverse(), ...s.closedTabs.filter(c => !now.has(c.id))].slice(0, CLOSED_KEPT);
+      /* The times go with the tabs they are about: a closed tab's "in front"
+         time is replaced by when it closed, and a tab that fell off the
+         closed list takes both with it. */
+      const at = Date.now();
+      const kept = new Set(patch.closedTabs.map(t => t.id));
+      const closedAt: Record<string, number> = {};
+      for (const id of kept) { const t = s.tabClosedAt[id]; if (t) closedAt[id] = t; }
+      for (const t of gone) if (kept.has(t.id)) closedAt[t.id] = at;
+      patch.tabClosedAt = closedAt;
+      patch.tabSeenAt = Object.fromEntries(Object.entries(s.tabSeenAt).filter(([id]) => now.has(id)));
+    }
   }
   if (s.activeTabId !== prev.activeTabId && s.activeTabId) {
     const live = new Set(s.tabs.map(t => t.id));
     patch.recentTabIds = [s.activeTabId, ...s.recentTabIds.filter(id => id !== s.activeTabId && live.has(id))];
+    /* In front until now, the one left behind; in front from now, the new one. */
+    const at = Date.now();
+    patch.tabSeenAt = { ...(patch.tabSeenAt ?? s.tabSeenAt), [s.activeTabId]: at };
+    if (prev.activeTabId && live.has(prev.activeTabId)) patch.tabSeenAt[prev.activeTabId] = at;
   }
 
   /* The group rules: emptied groups go, groups stay together, and the active

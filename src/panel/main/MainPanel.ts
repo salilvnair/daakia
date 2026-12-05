@@ -103,6 +103,7 @@ import { handleSaveUiState, handleGetUiState, handleSaveWorkspaceSnapshot, handl
 import {
   handleGitSyncGetSettings, handleGitSyncSaveSettings, handleGitSyncGetStatus,
   handleGitSyncInit, handleGitSyncNow, handleGitSyncExportOnly, handleGitSyncImportOnly, handleGitSyncSetIdentity,
+  handleGitSyncAddTeam, handleGitSyncUpdateTeam, handleGitSyncRemoveTeam, handleGitSyncConnectTeam,
   handleDk8sTeamPrefs,
 } from './handlers/git-sync-handler';
 import {
@@ -1909,6 +1910,19 @@ export class MainPanel {
         break;
       case 'gitSync:dk8sTeamPrefs':
         handleDk8sTeamPrefs(this._post);
+        break;
+      case 'gitSync:addTeam':
+        void handleGitSyncAddTeam(msg as { team?: unknown }, this._post);
+        break;
+      case 'gitSync:updateTeam':
+        void handleGitSyncUpdateTeam(msg as { id?: string; team?: unknown }, this._post);
+        break;
+      case 'gitSync:removeTeam':
+        handleGitSyncRemoveTeam(msg as { id?: string }, this._post);
+        this._broadcastSyncedData();
+        break;
+      case 'gitSync:connectTeam':
+        void handleGitSyncConnectTeam(msg as { id?: string }, this._post);
         break;
 
       // ── Vault (Environments secret encryption) ──

@@ -40,6 +40,19 @@ describe('tab store: groups and closed tabs together', () => {
     expect(st().recentTabIds.slice(0, 2)).toEqual([a, b]);
   });
 
+  it('remembers when each tab was last in front, and when a closed one closed', () => {
+    st().addTab({ protocol: 'rest', name: 'A' });
+    const a = st().activeTabId;
+    const t0 = Date.now();
+    st().addTab({ protocol: 'rest', name: 'B' });
+    const b = st().activeTabId;
+    expect(st().tabSeenAt[a]).toBeGreaterThanOrEqual(t0);
+    expect(st().tabSeenAt[b]).toBeGreaterThanOrEqual(t0);
+    st().closeTab(a);
+    expect(st().tabClosedAt[a]).toBeGreaterThanOrEqual(t0);
+    expect(st().tabSeenAt[a]).toBeUndefined();
+  });
+
   it('reopens a closed tab into the group it left', () => {
     st().addTab({ protocol: 'rest', name: 'A' });
     const a = st().activeTabId;

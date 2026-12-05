@@ -23,6 +23,7 @@ import { useToastStore } from '../../store/toast-store';
 import { GitHubIcon, CheckCircleFilledIcon, WarningTriangleIcon, XCircleIcon, GitBranchIcon, ArrowUpIcon, ArrowDownIcon, UploadIcon, DownloadIcon, RefreshIcon, UsersIcon, LayoutGridIcon } from '../../icons';
 import { copyText } from '../../utils/clipboard';
 import { useCopyTick, CopyGlyph } from '../shared/CopyTick';
+import { GitSyncRemotes, type RemoteTeamInfo } from './GitSyncRemotes';
 
 const ACCENT = 'var(--color-settings)';
 
@@ -101,6 +102,7 @@ export function GitSyncSettings() {
   const [identity, setIdentity] = useState<SyncIdentity | null>(null);
   const idCopy = useCopyTick();
   const [team, setTeam] = useState<TeamMember[]>([]);
+  const [remotes, setRemotes] = useState<RemoteTeamInfo[]>([]);
   const [linking, setLinking] = useState(false);
   const [linkId, setLinkId] = useState('');
   const addToast = useToastStore(s => s.addToast);
@@ -116,6 +118,7 @@ export function GitSyncSettings() {
         setDirtySettings(false);
         if (msg.identity) setIdentity(msg.identity);
         if (Array.isArray(msg.team)) setTeam(msg.team);
+        if (Array.isArray(msg.remotes)) setRemotes(msg.remotes);
       } else if (msg.type === 'gitSync:statusData') {
         setStatus(msg.status);
       } else if (msg.type === 'gitSync:initResult') {
@@ -238,8 +241,11 @@ export function GitSyncSettings() {
         />
       </div>
 
-      {/* Everyone else in the repo */}
-      {team.some(m => !m.isMe) && (
+      {/* Your remote and every team's, with who is on each. */}
+      {(remotes.length > 0 || settings.remoteUrl.trim()) && <GitSyncRemotes remotes={remotes} syncing={syncing} />}
+
+      {/* Everyone else in the repo — said by the remote cards above once there are team remotes. */}
+      {team.some(m => !m.isMe) && !remotes.some(r => r.id !== 'main') && (
         <div className="max-w-[600px]">
           <p className="text-[13px] font-medium text-[var(--color-text-primary)]">Team</p>
           <p className="text-[11px] text-[var(--color-text-muted)] mt-0.5 mb-2">
@@ -348,8 +354,10 @@ export function GitSyncSettings() {
         <ButtonView size="md" variant="primary" accentColor={ACCENT} iconLeft={<GitHubIcon size={13} />} onClick={handleInit} disabled={syncing || !settings.remoteUrl.trim()}>
           {busy === 'init' ? 'Cloning…' : 'Initialize Repo'}
         </ButtonView>
-        <ButtonView size="md" variant="primary" accentColor={ACCENT} iconLeft={<RefreshIcon size={13} />} onClick={handleSyncNow} disabled={syncing || !status?.isRepo}>
-          {busy === 'sync' ? 'Syncing…' : 'Sync Now'}
+        <ButtonView size="md" variant="primary" accentColor={ACCENT} iconLeft={<RefreshIcon size={13} />} onClick={handleSyncNow}
+          disabled={syncing || (!status?.isRepo && !remotes.some(r => r.id !== 'main'))}
+          title={remotes.length > 1 ? 'Your remote and every team remote, one after another' : undefined}>
+          {busy === 'sync' ? (remotes.length > 1 ? `Syncing ${remotes.length} remotes…` : 'Syncing…') : remotes.length > 1 ? `Sync all ${remotes.length}` : 'Sync Now'}
         </ButtonView>
         <ButtonView size="md" variant="secondary" accentColor={ACCENT} iconLeft={<UploadIcon size={13} />} onClick={handleExportOnly} disabled={syncing}>
           {busy === 'export' ? 'Exporting…' : 'Export Only'}

@@ -6,6 +6,8 @@ import {
   getAutoSyncSeconds, getSyncFolder, getRemoteUrl, getBranch, getSyncScope, saveGitSyncSettings,
   getGitStatus, ensureGitRepo, gitSyncNow, exportFullBundle, importFullBundle,
   getSyncIdentity, setSyncIdentityId, listTeam, showSharedInSwitcher, listTeamDk8sPrefs,
+  listRemoteTeams, addTeamRemote, updateTeamRemote, removeTeamRemote, connectTeamRemote,
+  type TeamRemoteInput,
 } from '../../../services/git-sync';
 import { handleGetWorkspaces } from './workspace-handler';
 
@@ -30,7 +32,60 @@ export function handleGitSyncGetSettings(post: PostMessage): void {
     },
     identity: getSyncIdentity(),
     team: listTeam(),
+    /* Your remote and every team's, with who is on each. */
+    remotes: listRemoteTeams(),
   });
+}
+
+function teamInput(raw: unknown): TeamRemoteInput {
+  const r = (raw ?? {}) as Record<string, unknown>;
+  return {
+    ...(r.name !== undefined ? { name: String(r.name) } : {}),
+    ...(r.remoteUrl !== undefined ? { remoteUrl: String(r.remoteUrl) } : {}),
+    ...(r.branch !== undefined ? { branch: String(r.branch) } : {}),
+  };
+}
+
+/**
+ * Add a team remote and clone it straight away, so a URL that does not work
+ * says so now rather than at the next sync.
+ */
+export async function handleGitSyncAddTeam(msg: { team?: unknown }, post: PostMessage): Promise<void> {
+  const added = addTeamRemote(teamInput(msg.team));
+  if (!added.ok || !added.team) {
+    post({ type: 'gitSync:teamResult', result: { ok: false, message: added.message } });
+    return;
+  }
+  handleGitSyncGetSettings(post);
+  const connected = await connectTeamRemote(added.team.id);
+  post({ type: 'gitSync:teamResult', result: { ...connected, id: added.team.id } });
+  handleGitSyncGetSettings(post);
+  handleGetWorkspaces(post);
+}
+
+export async function handleGitSyncUpdateTeam(msg: { id?: string; team?: unknown }, post: PostMessage): Promise<void> {
+  const id = String(msg.id ?? '');
+  const input = teamInput(msg.team);
+  const result = updateTeamRemote(id, input);
+  /* A new URL or branch is a new clone to check. */
+  const recheck = result.ok && (input.remoteUrl !== undefined || input.branch !== undefined);
+  post({ type: 'gitSync:teamResult', result: recheck ? { ...(await connectTeamRemote(id)), id } : { ...result, id } });
+  handleGitSyncGetSettings(post);
+  handleGetWorkspaces(post);
+}
+
+export function handleGitSyncRemoveTeam(msg: { id?: string }, post: PostMessage): void {
+  const result = removeTeamRemote(String(msg.id ?? ''));
+  post({ type: 'gitSync:teamResult', result });
+  handleGitSyncGetSettings(post);
+  handleGetWorkspaces(post);
+}
+
+export async function handleGitSyncConnectTeam(msg: { id?: string }, post: PostMessage): Promise<void> {
+  const id = String(msg.id ?? '');
+  post({ type: 'gitSync:teamResult', result: { ...(await connectTeamRemote(id)), id } });
+  handleGitSyncGetSettings(post);
+  handleGetWorkspaces(post);
 }
 
 export async function handleGitSyncSaveSettings(msg: {
@@ -62,6 +117,8 @@ export async function handleGitSyncNow(post: PostMessage): Promise<void> {
   const result = await gitSyncNow();
   post({ type: 'gitSync:syncResult', result });
   await handleGitSyncGetStatus(post);
+  /* Each remote's card shows how its sync went, and who is on it now. */
+  handleGitSyncGetSettings(post);
 }
 
 /** Write everything (collections/history/mock servers/state machine) to disk — no git operations. */
