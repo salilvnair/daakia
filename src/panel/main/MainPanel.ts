@@ -12,7 +12,7 @@ import {
 import {
   handlePyProbe, handlePyPods, handlePyRun, handlePyStop, handlePyEndSession,
   handlePyDebugStart, handlePyDebugCmd, handlePyDebugConsole, handlePyDebugBreakpoints,
-  handlePyDebugWatches, handlePyDebugStop, handlePyDebugEval, handlePyIntel, handlePyConn, handlePyConnTargets,
+  handlePyDebugWatches, handlePyDebugStop, handlePyDebugEval, handlePyIntel, handlePyConn, handlePyConnTargets, handlePyConnRunner,
   handlePyScriptsList, handlePyScriptsSave, handlePyScriptsDelete, disposePython,
 } from './handlers/python-handler';
 import {
@@ -951,6 +951,9 @@ export class MainPanel {
         break;
       case 'py:conn:targets':
         void handlePyConnTargets(msg, this._post);
+        break;
+      case 'py:conn:runner':
+        void handlePyConnRunner(msg, this._post);
         break;
       case 'py:debug:stop':
         handlePyDebugStop(msg, this._post);

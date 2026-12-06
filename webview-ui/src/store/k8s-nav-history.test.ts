@@ -14,18 +14,19 @@ const here = () => {
 describe('Back walks the way the reader came', () => {
   beforeEach(() => useK8sStore.setState({ detail: undefined, navBack: [] }));
 
-  it('tabs inside a pod are not places: Back leaves the pod', () => {
+  it('tab to tab, pod to pod, and back to the grid', () => {
     const k = () => useK8sStore.getState();
     k().openDetail(pod('a'));
     k().setDetailTab('logs', { noHistory: true });
-    k().setDetailTab('doctor');
-    k().setDetailTab('python');
-    k().setDetailTab('ask');           // three tabs, none of them a step
+    k().setDetailTab('ask');
+    k().setDetailTab('logs');         // a cited line, from Ask the log
     k().openDetail(pod('b'));          // Follow, into another pod
-    k().setDetailTab('ports');
+    k().setDetailTab('logs', { noHistory: true });
 
-    expect(here()).toBe('b/ports');
-    k().popNav(); expect(here()).toBe('a/ask');   // the pod, on the tab it was left on
+    expect(here()).toBe('b/logs');
+    k().popNav(); expect(here()).toBe('a/logs');
+    k().popNav(); expect(here()).toBe('a/ask');
+    k().popNav(); expect(here()).toBe('a/logs');
     k().popNav(); expect(here()).toBe('pods');
     expect(k().popNav()).toBeUndefined();
   });

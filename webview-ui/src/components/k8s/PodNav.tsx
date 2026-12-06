@@ -1,11 +1,9 @@
 /**
  * Back, where you have been, and All pods — the pod page's way out.
  *
- * Back leaves the pod for the place you came from: another pod, the search
- * results, another Daakia tab, or the pods. Tabs inside the pod are not
- * places (see `navBack`). The arrow beside it lists every place, newest
- * first, so a jump three places back is one click; All pods, or Alt+Home, is
- * home from anywhere.
+ * Back walks the way you came, tab by tab and pod by pod (see `navBack`).
+ * The arrow beside it lists every place, newest first, so a jump five places
+ * back is one click; All pods, or Alt+Home, is home from anywhere.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useK8sStore, type DetailTab, type NavEntry } from '../../store/k8s-store';
@@ -19,10 +17,11 @@ import { ACCENT, ACCENT_SOFT, ACCENT_EDGE } from './tone';
 /** Back, as a function: the Escape handler on the pod page uses it too. */
 export function usePodBack() {
   const detail = useK8sStore(s => s.detail);
+  const detailTab = useK8sStore(s => s.detailTab);
   const navBack = useK8sStore(s => s.navBack);
   const cameFromSearch = useDk8sSearchStore(s => s.cameFromSearch);
   const returnToSearch = useDk8sSearchStore(s => s.returnToSearch);
-  const places = useMemo(() => placesBack(navBack, detail), [navBack, detail]);
+  const places = useMemo(() => placesBack(navBack, detail, detailTab), [navBack, detail, detailTab]);
 
   const goTo = useCallback((index: number) => {
     let i = index;
@@ -39,7 +38,7 @@ export function usePodBack() {
         const tabs = useTabsStore.getState();
         if (tabs.tabs.some(t => t.id === entry.tabId)) { tabs.setActiveTab(entry.tabId); return; }
         /* That Daakia tab has since been closed: the place before it. */
-        const next = placesBack(useK8sStore.getState().navBack, useK8sStore.getState().detail)[0];
+        const next = placesBack(useK8sStore.getState().navBack, useK8sStore.getState().detail, useK8sStore.getState().detailTab)[0];
         i = next ? next.index : -1;
         continue;
       }
@@ -48,23 +47,27 @@ export function usePodBack() {
   }, [cameFromSearch, returnToSearch]);
 
   const goBack = useCallback(() => {
-    const next = placesBack(useK8sStore.getState().navBack, useK8sStore.getState().detail)[0];
+    const next = placesBack(useK8sStore.getState().navBack, useK8sStore.getState().detail, useK8sStore.getState().detailTab)[0];
     goTo(next ? next.index : -1);
   }, [goTo]);
 
-  return { places, goTo, goBack, cameFromSearch };
+  return { places, goTo, goBack, cameFromSearch, detail };
 }
 
-function placeName(entry: NavEntry | undefined, cameFromSearch: boolean, appName: (id: string) => string | undefined): string {
+const samePodAs = (a: { name: string; namespace: string }, b?: { name: string; namespace: string }) =>
+  !!b && a.name === b.name && a.namespace === b.namespace;
+
+function placeName(entry: NavEntry | undefined, cameFromSearch: boolean, appName: (id: string) => string | undefined,
+                   here: { name: string; namespace: string } | undefined, tabName: (t: DetailTab) => string): string {
   if (!entry) return cameFromSearch ? 'search results' : 'pods';
   if (entry.kind === 'pods') return 'pods';
   if (entry.kind === 'search') return 'search results';
   if (entry.kind === 'app') return appName(entry.tabId) ?? 'the previous tab';
-  return entry.pod.name;
+  return samePodAs(entry.pod, here) ? tabName(entry.tab) : `${entry.pod.name} · ${tabName(entry.tab)}`;
 }
 
 export function PodNav({ tabName }: { tabName: (t: DetailTab) => string }) {
-  const { places, goTo, goBack, cameFromSearch } = usePodBack();
+  const { places, goTo, goBack, cameFromSearch, detail } = usePodBack();
   const goAllPods = useK8sStore(s => s.goAllPods);
   const appTabs = useTabsStore(s => s.tabs);
   const appName = (id: string) => appTabs.find(t => t.id === id)?.name;
@@ -84,13 +87,13 @@ export function PodNav({ tabName }: { tabName: (t: DetailTab) => string }) {
     return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey); };
   }, [open]);
 
-  const backTo = placeName(places[0]?.entry, cameFromSearch, appName);
+  const backTo = placeName(places[0]?.entry, cameFromSearch, appName, detail, tabName);
   const backLabel = `Back to ${backTo}`;
 
   return (
     <div ref={wrapRef} className="relative flex items-center gap-2 flex-shrink-0">
       <div className="flex items-stretch rounded-md overflow-hidden" style={{ border: '1px solid var(--color-surface-border)', height: 28 }}>
-        <button type="button" onClick={goBack} title={`${backLabel} (Esc). Tabs inside this pod are skipped.`}
+        <button type="button" onClick={goBack} title={`${backLabel} (Esc). All pods, or Alt+Home, goes straight home.`}
                 className="flex items-center gap-1 pl-1.5 pr-2 cursor-pointer border-none bg-transparent text-[12px] text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)] max-w-[220px]">
           <ChevronLeftIcon size={14} />
           <span className="truncate">{backLabel}</span>
@@ -121,13 +124,13 @@ export function PodNav({ tabName }: { tabName: (t: DetailTab) => string }) {
                     onClick={() => { setOpen(false); goTo(index); }}
                     className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md cursor-pointer border-none bg-transparent text-left hover:bg-[var(--color-surface-hover)]">
               <span className="w-[52px] flex-shrink-0 text-[10px] font-semibold uppercase tracking-wide text-[var(--color-text-muted)]">
-                {entry.kind === 'pod' ? 'Pod' : entry.kind === 'pods' ? 'Pods' : entry.kind === 'search' ? 'Search' : 'Tab'}
+                {entry.kind === 'pod' ? (samePodAs(entry.pod, detail) ? 'Tab' : 'Pod') : entry.kind === 'pods' ? 'Pods' : entry.kind === 'search' ? 'Search' : 'Daakia'}
               </span>
               <span className="flex flex-col gap-0.5 min-w-0">
-                <span className={`truncate text-[12px] text-[var(--color-text-primary)] ${entry.kind === 'pod' ? 'font-mono' : ''}`}>
-                  {entry.kind === 'pod' ? entry.pod.name : entry.kind === 'pods' ? 'The pods' : entry.kind === 'search' ? 'Search results' : (appName(entry.tabId) ?? 'A Daakia tab')}
+                <span className={`truncate text-[12px] text-[var(--color-text-primary)] ${entry.kind === 'pod' && !samePodAs(entry.pod, detail) ? 'font-mono' : ''}`}>
+                  {entry.kind === 'pod' ? (samePodAs(entry.pod, detail) ? tabName(entry.tab) : entry.pod.name) : entry.kind === 'pods' ? 'The pods' : entry.kind === 'search' ? 'Search results' : (appName(entry.tabId) ?? 'A Daakia tab')}
                 </span>
-                {entry.kind === 'pod' && (
+                {entry.kind === 'pod' && !samePodAs(entry.pod, detail) && (
                   <span className="text-[11px] text-[var(--color-text-muted)]">{tabName(entry.tab)} · {entry.pod.namespace}</span>
                 )}
               </span>

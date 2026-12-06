@@ -10,7 +10,7 @@ vi.mock('../../vscode', () => ({
 const audited: unknown[] = [];
 vi.mock('../../store/ui-audit-store', () => ({ logUiEvent: (...a: unknown[]) => { audited.push(a); } }));
 
-import { ConnectivityTab } from './ConnectivityTab';
+import { ConnectivityTab, languageOf } from './ConnectivityTab';
 import { useK8sStore } from '../../store/k8s-store';
 import { useUiStateStore } from '../../store/ui-state-store';
 import { CONN_RECENT_PREF, parseRecent } from '../../store/dk8s-conn-store';
@@ -115,5 +115,55 @@ describe('the Connectivity tab', () => {
     await act(async () => { button('Run').click(); });
     expect(posted.find(m => m.type === 'py:conn')).toMatchObject({ kind: 'proto', protocol: 'redis', url: 'redis-master:6379' });
     act(() => root.unmount());
+  });
+
+  it('says which runner the container has, and records it, never the address', async () => {
+    mount();
+    const ask = posted.find(m => m.type === 'py:conn:runner')!;
+    await reply({ type: 'py:conn:runner', reqId: ask.reqId, runner: 'shell', label: 'perl + openssl + curl' });
+    expect(text()).toContain('via perl + openssl + curl');
+    await act(async () => { button('Redis').click(); });
+    type(input('Host'), 'redis-master');
+    await act(async () => { button('Run').click(); });
+    expect(posted.find(m => m.type === 'py:conn')).toMatchObject({ from: 'pod' });
+    expect(JSON.stringify(audited)).toContain('"runner":"perl + openssl + curl"');
+    expect(JSON.stringify(audited)).not.toContain('redis-master');
+    act(() => root.unmount());
+  });
+
+  it('a container with nothing to run it offers this machine, through a port-forward', async () => {
+    mount();
+    type(input('URL'), 'http://wiremock:8080/health');
+    await act(async () => { button('Run').click(); });
+    const first = posted.find(m => m.type === 'py:conn')!;
+    await reply({ type: 'py:conn', reqId: first.reqId, error: 'Nothing in this container can open a connection: looked for python3.', canForward: true });
+    expect(text()).toContain('Nothing in this container can open a connection');
+    await act(async () => { button('Run it from my machine').click(); });
+    const again = posted.filter(m => m.type === 'py:conn')[1];
+    expect(again).toMatchObject({ from: 'machine', url: 'http://wiremock:8080/health' });
+    await reply({ type: 'py:conn', reqId: again.reqId, result: {
+      kind: 'http', url: 'http://wiremock:8080/health', ok: true, via: 'port-forward', from: 'machine', forward: 'svc/wiremock 8080',
+      dns: { ok: true, host: 'wiremock', note: 'not looked up: the forward goes straight to the Service' },
+      tcp: { ok: true, ms: 1, to: '127.0.0.1:50123 → svc/wiremock:8080' },
+      http: { ok: true, ms: 9, status: 200, reason: 'OK', contentType: 'text/plain', preview: 'up', headers: [{ key: 'content-type', value: 'text/plain' }] },
+    } });
+    expect(text()).toContain('from this machine · port-forward svc/wiremock 8080');
+    expect(text()).toContain('200 OK');
+    act(() => root.unmount());
+  });
+});
+
+describe('the response, in the editor', () => {
+  it('picks the language from the Content-Type, else from how the body starts', () => {
+    expect(languageOf('application/json; charset=utf-8', '')).toBe('json');
+    expect(languageOf('application/problem+json', '')).toBe('json');
+    expect(languageOf('text/html', '')).toBe('html');
+    expect(languageOf('application/xml', '')).toBe('xml');
+    expect(languageOf('application/javascript', '')).toBe('javascript');
+    expect(languageOf('text/css', '')).toBe('css');
+    expect(languageOf('application/yaml', '')).toBe('yaml');
+    expect(languageOf(undefined, '  {"a":1}')).toBe('json');
+    expect(languageOf(undefined, '<!DOCTYPE html><p>')).toBe('html');
+    expect(languageOf('text/plain', '{')).toBe('plaintext');
   });
 });

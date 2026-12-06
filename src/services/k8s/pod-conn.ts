@@ -49,7 +49,8 @@ export interface ConnRequest {
   steps?: ProtoStep[];
 }
 
-export interface ConnStep { ok: boolean; ms?: number; error?: string }
+/** `note`: how a step was done when it is worth saying — "resolved by curl", "not looked up on its own". */
+export interface ConnStep { ok: boolean; ms?: number; error?: string; note?: string }
 export interface ConnResult {
   kind?: ConnKind;
   url: string;
@@ -60,11 +61,17 @@ export interface ConnResult {
   dns: ConnStep & { host?: string; addresses?: string[]; canonical?: string };
   tcp: ConnStep & { to?: string };
   tls?: ConnStep & { version?: string; cipher?: string; subject?: string; issuer?: string; notAfter?: string; verified?: boolean };
-  http: ConnStep & { status?: number; reason?: string; server?: string; contentType?: string; preview?: string; bytes?: number };
+  http: ConnStep & { status?: number; reason?: string; server?: string; contentType?: string; preview?: string; bytes?: number; headers?: { key: string; value: string }[] };
   /** proto: what the server said, read. `replies` (the raw bytes, hex) never leaves the host. */
   protocol?: ProtocolId;
   proto?: ConnStep & { label?: string; summary?: string; facts?: Fact[]; warn?: boolean; replies?: string[] };
   ok: boolean;
+  /** What ran it: "python", "java", "perl + openssl + curl", "port-forward". */
+  via?: string;
+  /** Inside the pod, or from this machine through a port-forward. */
+  from?: 'pod' | 'machine';
+  /** For a port-forward: what was forwarded, `svc/postgres 5432`. */
+  forward?: string;
 }
 
 const MAX_URL = 2048;
@@ -427,6 +434,10 @@ def check_http(req, out, timeout):
     out["ok"] = out["http"]["ok"]
 
 def read_preview(out, r, method):
+    try:
+        out["http"]["headers"] = [{"key": k, "value": v} for k, v in (r.headers.items() if r.headers else [])][:80]
+    except Exception:
+        pass
     if method == "HEAD": return
     try:
         raw = r.read(PREVIEW + 1)

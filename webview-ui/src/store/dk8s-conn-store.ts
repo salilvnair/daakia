@@ -3,8 +3,9 @@
  * the recent ones, kept so the next test is a click. The pod's Connectivity
  * tab is their home.
  *
- * The test itself runs on the host (`py:conn`), with the pod's own python;
- * see the host's pod-conn. This keeps the recent URLs and proxies in the UI
+ * The test itself runs on the host (`py:conn`): inside the pod with the first
+ * runner the container has (python, a JDK, perl, bash, nc — see the host's
+ * conn-runners), or from this machine through a port-forward (conn-forward). This keeps the recent URLs and proxies in the UI
  * state the rest of Daakia's preferences live in, so they survive a reload.
  */
 import { useMemo } from 'react';
@@ -43,7 +44,7 @@ export interface ConnTest {
   protocol?: ConnProtocol;
 }
 
-export interface ConnStep { ok: boolean; ms?: number; error?: string }
+export interface ConnStep { ok: boolean; ms?: number; error?: string; note?: string }
 export interface ConnResult {
   kind?: ConnKind;
   url: string;
@@ -53,12 +54,22 @@ export interface ConnResult {
   dns: ConnStep & { host?: string; addresses?: string[]; canonical?: string };
   tcp: ConnStep & { to?: string };
   tls?: ConnStep & { version?: string; cipher?: string; subject?: string; issuer?: string; notAfter?: string; verified?: boolean };
-  http: ConnStep & { status?: number; reason?: string; server?: string; contentType?: string; preview?: string; bytes?: number };
+  http: ConnStep & { status?: number; reason?: string; server?: string; contentType?: string; preview?: string; bytes?: number; headers?: { key: string; value: string }[] };
   protocol?: ConnProtocol;
   /** proto: what the server said, already read on the host. */
   proto?: ConnStep & { label?: string; summary?: string; facts?: { label: string; value: string }[]; warn?: boolean };
   ok: boolean;
+  /** What ran it: python, java, "perl + openssl + curl", port-forward. */
+  via?: string;
+  from?: 'pod' | 'machine';
+  /** For a port-forward: what was forwarded, `svc/postgres 5432`. */
+  forward?: string;
 }
+
+/** Where the test runs: inside the pod (the way the app goes), or from this machine through a port-forward. */
+export type ConnFrom = 'pod' | 'machine';
+
+export interface ConnAnswer { result?: ConnResult; error?: string; canForward?: boolean }
 
 export interface ConnTarget { context: string; namespace: string; pod: string; container?: string }
 
@@ -126,24 +137,24 @@ let seq = 0;
  * Run one test and hear back on its own id. The host always answers; the
  * timer is for a host that has gone away.
  */
-export function testConn(target: ConnTarget, t: ConnTest, timeoutSeconds = 10): Promise<{ result?: ConnResult; error?: string }> {
+export function testConn(target: ConnTarget, t: ConnTest, timeoutSeconds = 10, from: ConnFrom = 'pod', runner?: string): Promise<ConnAnswer> {
   const reqId = `conn-${Date.now()}-${++seq}`;
   const test = compactTest(t);
   /* The kind and method, whether a proxy was used — never the URL, the proxy, a header or the body: any can carry a token. */
-  logUiEvent('dk8s.python_conn_test', { kind: test.kind ?? 'http', method: test.method ?? 'GET', proxy: !!test.proxy, ...(test.protocol ? { protocol: test.protocol } : {}) });
+  logUiEvent('dk8s.python_conn_test', { kind: test.kind ?? 'http', method: test.method ?? 'GET', proxy: !!test.proxy, ...(test.protocol ? { protocol: test.protocol } : {}), runner: from === 'machine' ? 'port-forward' : (runner ?? 'unknown') });
   return new Promise(resolve => {
-    const done = (r: { result?: ConnResult; error?: string }) => {
+    const done = (r: ConnAnswer) => {
       window.removeEventListener('message', onMsg);
       clearTimeout(timer);
       resolve(r);
     };
     const onMsg = (e: MessageEvent) => {
-      const m = e.data as { type?: string; reqId?: string; result?: ConnResult; error?: string };
-      if (m?.type === 'py:conn' && m.reqId === reqId) done({ result: m.result, error: m.error });
+      const m = e.data as { type?: string; reqId?: string } & ConnAnswer;
+      if (m?.type === 'py:conn' && m.reqId === reqId) done({ result: m.result, error: m.error, canForward: m.canForward });
     };
     const timer = setTimeout(() => done({ error: 'No answer from the pod.' }), (timeoutSeconds * 3 + 30) * 1000);
     window.addEventListener('message', onMsg);
-    postMsg({ type: 'py:conn', reqId, ...target, ...test, timeoutSeconds });
+    postMsg({ type: 'py:conn', reqId, ...target, ...test, timeoutSeconds, from });
   });
 }
 
@@ -171,5 +182,22 @@ export function fetchConnTargets(target: ConnTarget): Promise<ConnTargets> {
     const timer = setTimeout(() => done({ env: [], services: [], envError: 'No answer from the cluster.' }), 45_000);
     window.addEventListener('message', onMsg);
     postMsg({ type: 'py:conn:targets', reqId, ...target });
+  });
+}
+
+/** Which runner this container will use, said before anything runs. */
+export interface ConnRunner { runner: 'python' | 'java' | 'shell' | 'none' | 'unknown'; label: string; missing?: string }
+
+export function fetchConnRunner(target: ConnTarget): Promise<ConnRunner> {
+  const reqId = `conn-runner-${Date.now()}-${++seq}`;
+  return new Promise(resolve => {
+    const done = (r: ConnRunner) => { window.removeEventListener('message', onMsg); clearTimeout(timer); resolve(r); };
+    const onMsg = (e: MessageEvent) => {
+      const m = e.data as { type?: string; reqId?: string; runner?: ConnRunner['runner']; label?: string; missing?: string; error?: string };
+      if (m?.type === 'py:conn:runner' && m.reqId === reqId) done({ runner: m.runner ?? 'unknown', label: m.label ?? '', missing: m.missing ?? m.error });
+    };
+    const timer = setTimeout(() => done({ runner: 'unknown', label: '' }), 45_000);
+    window.addEventListener('message', onMsg);
+    postMsg({ type: 'py:conn:runner', reqId, ...target });
   });
 }

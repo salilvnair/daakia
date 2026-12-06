@@ -40,6 +40,8 @@ import { softPrimary } from './button-style';
 import { ACCENT, MUTED } from './tone';
 import { mergeContext } from './search-context';
 import { HitDownloadMenu, type MenuEntry } from './HitDownloadMenu';
+import { MENU } from '../shared/menu/SurfaceMenu';
+import { FileTextIcon, FileSearchIcon, LayersIcon, DownloadIcon, ExternalLinkIcon, CopyIcon } from '../../icons';
 import {
   hitKey, hitKeysOf, pickedHits, aroundGroups, minutesPossible, livePods, tickedLabel,
   AROUND_CHOICES, type AroundSpec, type Picked,
@@ -360,9 +362,13 @@ export function LogSearchModal({ onClose }: { onClose: () => void }) {
   const rangeEntries = (which: Picked[], each: boolean): MenuEntry[] => {
     const archiveOnly = which.every(p => p.group.source === 'archive');
     const around = (n: number) => `${n.toLocaleString()} lines around ${each ? 'each' : 'this hit'}`;
+    /* One colour a size, cool to warm as the file grows. */
+    const SIZE_COLOR = ['var(--color-info)', 'var(--color-dk8s)', 'var(--color-success)', 'var(--color-warning)'];
     return [
-      ...AROUND_CHOICES.map((n): MenuEntry => ({
-        kind: 'item', label: around(n), note: `±${n}`,
+      ...AROUND_CHOICES.map((n, i): MenuEntry => ({
+        kind: 'item', label: around(n), note: `±${n.toLocaleString()}`,
+        icon: <FileTextIcon size={15} />, color: SIZE_COLOR[i % SIZE_COLOR.length],
+        description: `${n.toLocaleString()} before and ${n.toLocaleString()} after${each ? ', windows that touch merged' : ''}`,
         onPick: () => download(which, { kind: 'lines', before: n, after: n }),
       })),
       { kind: 'custom', minutes: minutesPossible(which), onPick: spec => { download(which, spec); setHitMenu(null); } },
@@ -374,7 +380,11 @@ export function LogSearchModal({ onClose }: { onClose: () => void }) {
           : (each ? 'Whole log of each pod' : 'Whole log of this pod'),
         note: each
           ? (n => `${n} pod${n === 1 ? '' : 's'}`)(new Set(which.map(p => p.match.pod)).size)
-          : 'all it holds',
+          : undefined,
+        icon: <LayersIcon size={15} />, color: MENU.narrow,
+        description: archiveOnly
+          ? 'Every line of the file, up to 8 MB'
+          : 'Everything the pod still holds. Kubernetes rotates it, so not forever',
         onPick: () => download(which, { kind: 'whole' }),
       },
     ];
@@ -1234,15 +1244,21 @@ export function LogSearchModal({ onClose }: { onClose: () => void }) {
                 { kind: 'sep' } as MenuEntry,
                 {
                   kind: 'item', label: `The ${picks.length} ticked hits, with their context`,
-                  note: `±${options.contextLines}, a file a pod`,
+                  note: `±${options.contextLines}`,
+                  icon: <DownloadIcon size={15} />, color: MENU.make,
+                  description: 'One file per pod, the lines around each hit as the search shows them',
                   disabled: options.contextLines <= 0,
                   title: options.contextLines <= 0 ? 'The search kept no lines around its hits; pick a range above' : undefined,
                   onPick: () => download(picks, { kind: 'lines', before: options.contextLines, after: options.contextLines }),
                 } as MenuEntry,
               ] : []),
               { kind: 'sep' },
-              { kind: 'item', label: hitMenu.pick.group.source === 'archive' ? 'Open the file at this line' : 'Open this pod\u2019s log at this line', onPick: () => jumpToPod(hitMenu.pick.match) },
-              { kind: 'item', label: 'Copy the line', onPick: () => copyText(hitMenu.pick.match.text) },
+              { kind: 'item', label: hitMenu.pick.group.source === 'archive' ? 'Open the file at this line' : 'Open this pod\u2019s log at this line',
+                icon: <ExternalLinkIcon size={15} />, color: MENU.read,
+                description: hitMenu.pick.group.source === 'archive' ? 'In the file viewer, the line marked' : 'In the log view, scrolled to the hit and marked',
+                onPick: () => jumpToPod(hitMenu.pick.match) },
+              { kind: 'item', label: 'Copy the line', icon: <CopyIcon size={15} />, color: MENU.copy,
+                description: 'Just this line, as text', onPick: () => copyText(hitMenu.pick.match.text) },
             ]}
           />
         )}
@@ -1255,6 +1271,8 @@ export function LogSearchModal({ onClose }: { onClose: () => void }) {
             entries={[
               {
                 kind: 'item', label: 'Just the hits, with their context', note: `±${options.contextLines}`,
+                icon: <FileSearchIcon size={15} />, color: MENU.read,
+                description: 'What you see here, one file per pod',
                 disabled: options.contextLines <= 0,
                 onPick: () => download(picks, { kind: 'lines', before: options.contextLines, after: options.contextLines }),
               },

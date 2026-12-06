@@ -1,0 +1,79 @@
+/* The pod Connectivity tab. Colours come in as --c (a protocol's, a method's,
+   a verdict's) so one rule serves every card, chip and node. */
+
+.dkc-card {
+  display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 10px; cursor: pointer; text-align: left;
+  border: 1px solid var(--color-surface-border); background: var(--color-panel, transparent);
+  transition: border-color 120ms, background 120ms, box-shadow 120ms, transform 120ms;
+}
+.dkc-card:hover { border-color: color-mix(in srgb, var(--c) 45%, var(--color-surface-border)); background: color-mix(in srgb, var(--c) 6%, transparent); }
+.dkc-card[aria-checked='true'] {
+  border-color: color-mix(in srgb, var(--c) 70%, transparent);
+  background: color-mix(in srgb, var(--c) 12%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 14%, transparent);
+}
+.dkc-card:focus-visible, .dkc-chip:focus-visible, .dkc-target:focus-visible, .dkc-disclosure:focus-visible, .dkc-run:focus-visible, .dkc-seg button:focus-visible {
+  outline: 2px solid var(--color-dk8s); outline-offset: 2px;
+}
+.dkc-tile {
+  width: 30px; height: 30px; border-radius: 8px; flex: none; display: flex; align-items: center; justify-content: center;
+  color: var(--c); background: color-mix(in srgb, var(--c) 16%, transparent); border: 1px solid color-mix(in srgb, var(--c) 30%, transparent);
+}
+
+.dkc-chip {
+  height: 26px; padding: 0 11px; border-radius: 7px; cursor: pointer; font: 700 11px ui-monospace, SFMono-Regular, Consolas, monospace;
+  color: var(--color-text-secondary); background: transparent; border: 1px solid var(--color-surface-border);
+  transition: color 120ms, background 120ms, border-color 120ms;
+}
+.dkc-chip:hover { color: var(--c); border-color: color-mix(in srgb, var(--c) 40%, transparent); }
+.dkc-chip[aria-checked='true'] { color: var(--c); background: color-mix(in srgb, var(--c) 15%, transparent); border-color: color-mix(in srgb, var(--c) 55%, transparent); }
+
+.dkc-bar {
+  display: flex; align-items: center; height: 36px; border-radius: 9px; overflow: hidden;
+  border: 1px solid var(--color-input-border, var(--color-surface-border)); background: var(--color-input-bg, transparent);
+  transition: border-color 120ms, box-shadow 120ms;
+}
+.dkc-bar:focus-within { border-color: color-mix(in srgb, var(--color-dk8s) 70%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-dk8s) 16%, transparent); }
+.dkc-bar input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; padding: 0 12px; color: var(--color-text-primary); font: 12.5px ui-monospace, SFMono-Regular, Consolas, monospace; }
+.dkc-bar input::placeholder { color: var(--color-text-muted); }
+.dkc-method { height: 100%; display: flex; align-items: center; padding: 0 12px; font: 700 11.5px ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--c); background: color-mix(in srgb, var(--c) 12%, transparent); border-right: 1px solid var(--color-surface-border); }
+
+.dkc-disclosure {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 9px 12px; border-radius: 9px; cursor: pointer; text-align: left;
+  font-size: 12.5px; color: var(--color-text-primary); background: var(--color-panel, transparent); border: 1px solid var(--color-surface-border);
+}
+.dkc-disclosure:hover { border-color: color-mix(in srgb, var(--color-dk8s) 40%, var(--color-surface-border)); }
+
+.dkc-run {
+  height: 38px; padding: 0 22px; border-radius: 9px; border: 0; cursor: pointer; display: inline-flex; align-items: center; gap: 8px;
+  font-size: 13.5px; font-weight: 600; color: #fff; background: var(--color-dk8s);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--color-dk8s) 35%, transparent); transition: filter 120ms, transform 120ms;
+}
+.dkc-run:hover:not(:disabled) { filter: brightness(1.08); }
+.dkc-run:active:not(:disabled) { transform: translateY(1px); }
+.dkc-run:disabled { opacity: .45; cursor: default; box-shadow: none; }
+
+.dkc-seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 9px; border: 1px solid var(--color-surface-border); background: var(--color-panel, transparent); }
+.dkc-seg button { height: 26px; padding: 0 11px; border: 0; border-radius: 6px; cursor: pointer; font-size: 12px; color: var(--color-text-secondary); background: transparent; display: inline-flex; align-items: center; gap: 6px; }
+.dkc-seg button[aria-checked='true'] { color: var(--color-dk8s); background: color-mix(in srgb, var(--color-dk8s) 15%, transparent); font-weight: 600; }
+
+.dkc-target { display: flex; align-items: center; gap: 9px; padding: 7px 8px 7px 10px; border-radius: 9px; border: 1px solid transparent; transition: background 120ms, border-color 120ms; }
+.dkc-target:hover { background: var(--color-surface-hover, rgba(127, 127, 127, .08)); }
+.dkc-target[data-on='true'] { border-color: color-mix(in srgb, var(--color-dk8s) 55%, transparent); background: color-mix(in srgb, var(--color-dk8s) 10%, transparent); }
+.dkc-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--c); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 18%, transparent), 0 0 10px color-mix(in srgb, var(--c) 55%, transparent); }
+.dkc-dot[data-state='idle'] { background: transparent; box-shadow: none; border: 1.5px solid var(--color-text-muted); }
+.dkc-dot[data-state='busy'] { animation: dkc-pulse 1s ease-in-out infinite; }
+@keyframes dkc-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .dkc-dot[data-state='busy'] { animation: none; } }
+.dkc-badge { font: 700 10px ui-monospace, SFMono-Regular, Consolas, monospace; padding: 2px 7px; border-radius: 5px; color: var(--c); background: color-mix(in srgb, var(--c) 14%, transparent); border: 1px solid color-mix(in srgb, var(--c) 30%, transparent); flex: none; }
+
+.dkc-timeline { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.dkc-step { position: relative; display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 10px; padding: 0 0 14px; }
+.dkc-step::before { content: ''; position: absolute; left: 10px; top: 20px; bottom: 0; width: 2px; background: color-mix(in srgb, var(--c) 35%, var(--color-surface-border)); }
+.dkc-step:last-child::before { display: none; }
+.dkc-node { width: 22px; height: 22px; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #fff; background: var(--c); box-shadow: 0 0 0 4px color-mix(in srgb, var(--c) 16%, transparent); }
+.dkc-node[data-skipped='true'] { background: transparent; border: 2px dashed var(--color-text-muted); box-shadow: none; color: var(--color-text-muted); }
+.dkc-ms { font: 600 10.5px ui-monospace, SFMono-Regular, Consolas, monospace; padding: 2px 7px; border-radius: 999px; height: fit-content; color: var(--color-text-secondary); background: var(--color-surface-hover, rgba(127, 127, 127, .12)); font-variant-numeric: tabular-nums; }
+
+.dkc-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 12px; align-items: center; font-size: 12px; margin: 0; }
+.dkc-fact { justify-self: start; font: 12px ui-monospace, SFMono-Regular, Consolas, monospace; padding: 2px 8px; border-radius: 6px; color: var(--color-text-primary); background: var(--color-surface-hover, rgba(127, 127, 127, .12)); word-break: break-word; }

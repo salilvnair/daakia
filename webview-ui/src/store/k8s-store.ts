@@ -727,14 +727,13 @@ interface K8sState {
   detail?: PodSummary;
   detailTab: DetailTab;
   /**
-   * Where Back goes, newest last: every move records the place it left —
-   * another pod, the grid, the search results, another Daakia tab — so Back
-   * walks the way the reader came, not straight to the pod grid.
+   * Where Back goes, newest last: every move records the place it left — a
+   * pod's tab, another pod, the grid, the search results, another Daakia tab
+   * — so Back walks the way the reader came, tab by tab.
    *
-   * A tab inside the same pod is not a place. It used to be, and Back walked
-   * Logs, Doctor, Python, Ports and Logs again before it left the pod: the
-   * grid ended up seven presses away. A pod entry still remembers the tab it
-   * was on, so coming back to a pod lands on the tab you left it on.
+   * Walking all of it to get home was the complaint, and the answer is a way
+   * home (All pods, Alt+Home, `goAllPods`) and a list to jump through, not
+   * forgetting the tabs: taking them out of Back was tried and was worse.
    */
   navBack: NavEntry[];
   pushNav: (entry: NavEntry) => void;
@@ -1369,9 +1368,8 @@ export const useK8sStore = create<K8sState>((set, get) => ({
 
   setDetailTab: (detailTab, opts) => {
     const pod = get().detail;
-    /* A tab is not a place — see `navBack` — so nothing is recorded here.
-       `opts.noHistory` stays for the callers that pass it. */
-    void opts;
+    const left = get().detailTab;
+    if (pod && !opts?.noHistory && left !== detailTab) get().pushNav({ kind: 'pod', pod, tab: left });
     if (pod) {
       useUiStateStore.getState()
         .setScopedPref(DETAIL_TAB_PREF, `${pod.namespace}/${pod.name}`, detailTab);

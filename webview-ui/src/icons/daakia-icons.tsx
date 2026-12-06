@@ -2774,3 +2774,79 @@ export function TextSizeIcon(props: IconProps) {
     </svg>
   );
 }
+
+/** A plug — a plain TCP connection, nothing spoken on it. The Connectivity tab's TCP port. */
+export function PlugIcon(props: IconProps) {
+  return (
+    <svg {...withDefaults(props)}>
+      <path d="M9 2v5M15 2v5" />
+      <path d="M6 7h12v4a6 6 0 0 1-12 0z" />
+      <path d="M12 17v5" />
+    </svg>
+  );
+}
+
+/** A signpost — a name looked up, where it points. The Connectivity tab's DNS. */
+export function SignpostIcon(props: IconProps) {
+  return (
+    <svg {...withDefaults(props)}>
+      <path d="M12 3v18" />
+      <path d="M5 6h11l3 2.5L16 11H5z" />
+      <path d="M19 13H9l-3 2.5L9 18h10z" />
+    </svg>
+  );
+}
+
+/** A database cylinder — PostgreSQL, MySQL, SQL Server. */
+export function DatabaseIcon(props: IconProps) {
+  return (
+    <svg {...withDefaults(props)}>
+      <ellipse cx="12" cy="5" rx="8" ry="3" />
+      <path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5" />
+      <path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3" />
+    </svg>
+  );
+}
+
+/** A leaf — a document store (MongoDB). */
+export function LeafIcon(props: IconProps) {
+  return (
+    <svg {...withDefaults(props)}>
+      <path d="M12 22c-4-3-6-7-6-11 0-4 3-7.5 6-9 3 1.5 6 5 6 9 0 4-2 8-6 11z" />
+      <path d="M12 22V8" />
+    </svg>
+  );
+}
+
+/** A bolt in a box — an in-memory cache (Redis). */
+export function CacheBoltIcon(props: IconProps) {
+  return (
+    <svg {...withDefaults(props)}>
+      <rect x="3" y="3" width="18" height="18" rx="4" />
+      <path d="M13 6l-4 7h4l-2 5 5-8h-4l1-4z" />
+    </svg>
+  );
+}
+
+/** Three lines flowing right — an event stream (Kafka). */
+export function StreamIcon(props: IconProps) {
+  return (
+    <svg {...withDefaults(props)}>
+      <path d="M3 7h11a3 3 0 1 0-3-3" />
+      <path d="M3 12h15" />
+      <path d="M3 17h9a3 3 0 1 1-3 3" />
+    </svg>
+  );
+}
+
+/** An envelope with a fork — a message broker routing to queues (RabbitMQ). */
+export function BrokerIcon(props: IconProps) {
+  return (
+    <svg {...withDefaults(props)}>
+      <rect x="2" y="4" width="13" height="10" rx="2" />
+      <path d="M2 6l6.5 4L15 6" />
+      <path d="M15 9h3l3-3M18 9l3 3" />
+      <path d="M8 18h8" />
+    </svg>
+  );
+}

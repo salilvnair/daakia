@@ -8,9 +8,17 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { customAmount, MAX_LINES_EITHER_SIDE, MAX_MINUTES_EITHER_SIDE, type AroundSpec } from './hit-download';
 import { ACCENT } from './tone';
+import { DownloadIcon, ClockIcon } from '../../icons';
+import { MENU } from '../shared/menu/SurfaceMenu';
 
+/**
+ * A row: a coloured icon, the label, and under it a line saying what you
+ * get — the same build as the pod's right-click menu, so the two read as one
+ * family. `color` tints the icon only; the words stay the text colour.
+ */
 export type MenuEntry =
-  | { kind: 'item'; label: string; note?: string; onPick: () => void; disabled?: boolean; title?: string }
+  | { kind: 'item'; label: string; description?: string; note?: string; icon?: React.ReactNode; color?: string;
+      onPick: () => void; disabled?: boolean; title?: string }
   | { kind: 'sep' }
   | { kind: 'custom'; minutes: boolean; onPick: (spec: AroundSpec) => void };
 
@@ -24,10 +32,34 @@ interface Props {
 }
 
 const ROW: React.CSSProperties = {
-  display: 'flex', alignItems: 'center', gap: 10, width: '100%', boxSizing: 'border-box',
-  padding: '6px 10px', borderRadius: 5, border: 'none', background: 'transparent',
-  color: 'var(--color-text-primary)', font: 'inherit', fontSize: 12, textAlign: 'left', cursor: 'pointer',
+  display: 'flex', alignItems: 'flex-start', gap: 12, width: '100%', boxSizing: 'border-box',
+  padding: '8px 12px', borderRadius: 7, border: 'none', background: 'transparent',
+  color: 'var(--color-text-primary)', font: 'inherit', fontSize: 13, textAlign: 'left', cursor: 'pointer',
 };
+
+function RowBody({ icon, color, label, description, note }: {
+  icon?: React.ReactNode; color?: string; label: string; description?: string; note?: string;
+}) {
+  return (
+    <>
+      <span aria-hidden style={{ width: 16, height: 18, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: color ?? MENU.quiet }}>
+        {icon}
+      </span>
+      <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 3 }}>
+        <span style={{ fontWeight: 600, lineHeight: '18px' }}>{label}</span>
+        {description && (
+          <span style={{ fontSize: 11.5, lineHeight: 1.45, color: 'var(--color-text-muted)', fontWeight: 400 }}>{description}</span>
+        )}
+      </span>
+      {note && (
+        <span style={{ fontSize: 11, lineHeight: '18px', color: 'var(--color-text-muted)', fontFamily: 'var(--font-mono, monospace)',
+                       fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+          {note}
+        </span>
+      )}
+    </>
+  );
+}
 
 export function HitDownloadMenu({ x, y, title, sub, entries, onClose }: Props) {
   const ref = useRef<HTMLDivElement>(null);
@@ -68,23 +100,31 @@ export function HitDownloadMenu({ x, y, title, sub, entries, onClose }: Props) {
     <div ref={ref} role="menu" aria-label={title}
          onContextMenu={e => { e.preventDefault(); e.stopPropagation(); }}
          style={{
-           position: 'fixed', left: pos.left, top: pos.top, zIndex: 10001, width: 320,
-           padding: 5, borderRadius: 8, background: 'var(--color-surface)',
-           border: '1px solid var(--color-surface-border)', boxShadow: '0 16px 40px rgba(0,0,0,.45)',
+           position: 'fixed', left: pos.left, top: pos.top, zIndex: 10001, width: 380,
+           padding: 6, borderRadius: 12, background: 'var(--color-surface-elevated, var(--color-surface))',
+           border: '1px solid var(--color-surface-border)', boxShadow: '0 18px 48px rgba(0,0,0,.5)',
            fontFamily: 'var(--font-sans, inherit)',
          }}>
-      <div style={{ padding: '6px 10px 7px', display: 'flex', flexDirection: 'column', gap: 2 }}>
-        <span style={{ fontWeight: 600, fontSize: 12.5, color: 'var(--color-text-primary)' }}>{title}</span>
-        {sub && (
-          <span className="truncate" title={sub}
-                style={{ fontSize: 11, color: 'var(--color-text-muted)', fontFamily: 'var(--font-mono, monospace)' }}>
-            {sub}
-          </span>
-        )}
+      <div style={{ padding: '8px 12px 10px', display: 'flex', alignItems: 'center', gap: 12,
+                    borderBottom: '1px solid var(--color-surface-border)', marginBottom: 4 }}>
+        <span aria-hidden style={{ width: 30, height: 30, borderRadius: 8, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                   color: ACCENT, background: `color-mix(in srgb, ${ACCENT} 16%, transparent)`,
+                                   border: `1px solid color-mix(in srgb, ${ACCENT} 40%, transparent)` }}>
+          <DownloadIcon size={15} />
+        </span>
+        <span style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+          <span style={{ fontWeight: 600, fontSize: 13.5, color: 'var(--color-text-primary)' }}>{title}</span>
+          {sub && (
+            <span className="truncate" title={sub}
+                  style={{ fontSize: 11, color: 'var(--color-text-muted)', fontFamily: 'var(--font-mono, monospace)' }}>
+              {sub}
+            </span>
+          )}
+        </span>
       </div>
       {entries.map((e, i) => {
         if (e.kind === 'sep') {
-          return <div key={i} aria-hidden style={{ height: 1, margin: '4px 6px', background: 'var(--color-surface-border)' }} />;
+          return <div key={i} aria-hidden style={{ height: 1, margin: '5px 8px', background: 'var(--color-surface-border)' }} />;
         }
         if (e.kind === 'custom') {
           return (
@@ -92,10 +132,8 @@ export function HitDownloadMenu({ x, y, title, sub, entries, onClose }: Props) {
               <button type="button" role="menuitem" aria-expanded={customOpen}
                       onClick={() => setCustomOpen(o => !o)}
                       className="hover:bg-[var(--color-surface-hover)]" style={ROW}>
-                <span style={{ flex: 1 }}>Custom…</span>
-                <span style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>
-                  {e.minutes ? 'lines or minutes' : 'lines'}
-                </span>
+                <RowBody icon={<ClockIcon size={15} />} color={MENU.pin} label="Custom…"
+                         description={e.minutes ? 'Any number of lines, or minutes, before and after' : 'Any number of lines before and after'} />
               </button>
               {customOpen && <CustomRange minutes={e.minutes} onPick={e.onPick} />}
             </div>
@@ -106,12 +144,7 @@ export function HitDownloadMenu({ x, y, title, sub, entries, onClose }: Props) {
                   onClick={() => { e.onPick(); onClose(); }}
                   className="hover:bg-[var(--color-surface-hover)] disabled:opacity-50 disabled:cursor-default"
                   style={ROW}>
-            <span style={{ flex: 1 }}>{e.label}</span>
-            {e.note && (
-              <span style={{ fontSize: 11, color: 'var(--color-text-muted)', fontVariantNumeric: 'tabular-nums' }}>
-                {e.note}
-              </span>
-            )}
+            <RowBody icon={e.icon} color={e.color} label={e.label} description={e.description} note={e.note} />
           </button>
         );
       })}
@@ -142,7 +175,7 @@ function CustomRange({ minutes, onPick }: { minutes: boolean; onPick: (spec: Aro
   });
   return (
     <form onSubmit={ev => { ev.preventDefault(); if (a + b > 0) onPick({ kind: unit, before: b, after: a }); }}
-          style={{ margin: '2px 6px 6px', padding: 9, borderRadius: 6, display: 'flex', flexDirection: 'column', gap: 8,
+          style={{ margin: '2px 8px 8px 40px', padding: 10, borderRadius: 6, display: 'flex', flexDirection: 'column', gap: 8,
                    background: 'var(--color-surface-hover)', border: '1px solid var(--color-surface-border)' }}>
       {minutes && (
         <div role="radiogroup" aria-label="Measure in" style={{ display: 'flex', alignSelf: 'flex-start', borderRadius: 5, overflow: 'hidden', border: '1px solid var(--color-surface-border)' }}>

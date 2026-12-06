@@ -79,10 +79,14 @@ const PG_AUTH: Record<number, string> = {
 };
 
 export function readPostgres(replies: Buffer[]): Reading {
-  const ssl = replies[0];
-  const msgs = replies[1];
+  /* Two replies when TLS was asked about first; one when the runner went
+     straight to the startup message (see `plainSteps`). */
+  const asked = replies.length > 1 || (replies[0]?.length === 1 && (replies[0][0] === 0x53 || replies[0][0] === 0x4e));
+  const ssl = asked ? replies[0] : undefined;
+  const msgs = asked ? replies[1] : replies[0];
   const facts: Fact[] = [];
   if (ssl?.length) facts.push({ label: 'TLS', value: ssl[0] === 0x53 ? 'offered, and used' : 'not offered by the server' });
+  else if (!asked) facts.push({ label: 'TLS', value: 'not asked (this runner speaks in the clear)' });
   if (!msgs?.length) return ssl?.length && (ssl[0] === 0x53 || ssl[0] === 0x4e) ? { answered: true, summary: 'PostgreSQL answered the TLS question', facts } : unreadable('PostgreSQL');
   let at = 0;
   let summary = '';
@@ -392,6 +396,68 @@ export const PROTOCOLS: Record<ProtocolId, Protocol> = {
 };
 
 export const isProtocol = (v: unknown): v is ProtocolId => typeof v === 'string' && Object.prototype.hasOwnProperty.call(PROTOCOLS, v);
+
+/**
+ * The exchange for a runner that cannot shake hands over TLS half-way (perl,
+ * bash, nc): the same steps without the one that asks for TLS. PostgreSQL then
+ * gets the startup message in the clear, and its answer — a password question,
+ * or a pg_hba refusal for a server that insists on TLS — still proves it is there.
+ */
+export function plainSteps(id: ProtocolId): ProtoStep[] {
+  return PROTOCOLS[id].steps().filter(s => !s.tlsIf);
+}
+
+/**
+ * One frame of `frame` from the front of `b`: its length, or undefined when
+ * `b` does not hold a whole one yet. The same shapes the python check reads.
+ */
+export function frameLength(b: Buffer, frame: Frame): number | undefined {
+  const need = (n: number) => (b.length >= n ? n : undefined);
+  switch (frame) {
+    case 'byte': return need(1);
+    case 'line': { const i = b.indexOf('\r\n'); return i < 0 ? undefined : i + 2; }
+    case 'mysql': return b.length < 4 ? undefined : need(4 + b.readUIntLE(0, 3));
+    case 'tds': return b.length < 8 ? undefined : need(Math.max(8, b.readUInt16BE(2)));
+    case 'len4be': return b.length < 4 ? undefined : need(4 + b.readUInt32BE(0));
+    case 'len4le': return b.length < 4 ? undefined : need(Math.max(4, b.readUInt32LE(0)));
+    case 'amqp':
+      if (b.length < 7) return undefined;
+      if (b.subarray(0, 4).toString('latin1') === 'AMQP') return need(8);
+      return need(7 + b.readUInt32BE(3) + 1);
+    case 'pg': {
+      let at = 0;
+      while (at + 5 <= b.length) {
+        const type = b[at];
+        const len = b.readInt32BE(at + 1);
+        if (len < 4 || at + 1 + len > b.length) return undefined;
+        const body = b.subarray(at + 5, at + 1 + len);
+        at += 1 + len;
+        if (type === 0x45 || type === 0x5a) return at;
+        if (type === 0x52 && body.length >= 4 && body.readInt32BE(0) !== 0) return at;
+      }
+      return at > 0 ? at : undefined;
+    }
+  }
+}
+
+/**
+ * Everything that came back from a pipelined exchange — every step's bytes
+ * sent at once, the answers read until the server went quiet — cut back into
+ * one reply per step, so the readers above see what they would have seen one
+ * step at a time. A tail that is not a whole frame is still handed on: a
+ * reader would rather see half an answer than none.
+ */
+export function splitReplies(steps: ProtoStep[], raw: Buffer): string[] {
+  const out: string[] = [];
+  let rest = raw;
+  for (const s of steps) {
+    if (!rest.length) break;
+    const n = frameLength(rest, s.frame) ?? rest.length;
+    out.push(rest.subarray(0, n).toString('hex'));
+    rest = rest.subarray(n);
+  }
+  return out;
+}
 
 /**
  * What the pod carried back, read. A check that broke off half-way — MongoDB
