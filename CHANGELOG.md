@@ -4,6 +4,49 @@ All notable changes to the Daakia API Client extension are documented here.
 
 ---
 
+## [3.4.8] — 2026-12-06
+
+Connectivity tests that run in pods without Python, or from your machine when
+the pod has nothing to run them with; a Connectivity tab you can read at a
+glance, with responses in the code viewer; and Back walks your tabs again.
+
+### Added
+
+- **Connectivity runs without Python.** The test uses the first runner the
+  container has: Python, then a JDK's `java` (single-file programs, no
+  compile step), Perl, bash's `/dev/tcp`, then `nc`, with curl or wget,
+  openssl and getent or nslookup as helpers. The result says which ran —
+  "via perl + openssl + curl" — and anything the pod lacks is named before
+  the test starts ("no openssl, so it can't shake hands over TLS").
+- **Run from: This pod | My machine.** A pod with no runner at all can be
+  tested through a port-forward from your machine, to a Service or to the pod
+  itself; the switch appears by itself when the pod has nothing usable.
+  Targets outside the cluster are refused, with the reason.
+- **Responses in the code viewer.** An HTTP result shows a status pill, the
+  size, Copy and Open in a REST tab; Body and Headers open in the read-only
+  editor in the language of the Content-Type, and HTML has Source and a
+  sandboxed Preview.
+
+### Changed
+
+- **Back walks the tabs you visited in a pod again** — Doctor, then Logs,
+  then Overview — before it leaves the pod, and names the tab it goes to
+  ("Back to Doctor"). All pods (Alt+Home) is still one press home.
+- **The Connectivity tab is redesigned**: protocol cards grouped into Web,
+  Databases and Messaging, a URL bar in the method's colour, status dots on
+  every target, a verdict card in green, amber or red, and a timeline of the
+  steps with their times.
+- **The Quick Search download menu** has an icon, a colour and a line of
+  description for every choice.
+
+### Notes
+
+- Through Perl, bash or `nc`, PostgreSQL and MySQL are tested without TLS,
+  and the result says so; bash and `nc` wait a fixed three seconds for a
+  reply. busybox wget sends only GET and POST.
+
+---
+
 ## [3.4.7] — 2026-12-05
 
 A Connectivity tab on every pod that can tell a database is there without

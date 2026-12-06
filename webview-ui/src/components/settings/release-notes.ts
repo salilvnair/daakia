@@ -49,6 +49,19 @@ export interface Release {
  */
 export const RELEASES: Release[] = [
   {
+    version: '3.4.8',
+    date: '2026-12-06',
+    headline: 'Connectivity tests that run in pods without Python, or from your machine when the pod has nothing to run them with; a Connectivity tab you can read at a glance; and Back walks your tabs again.',
+    lines: [
+      { kind: 'feature', area: 'dk8s', text: 'Connectivity runs without Python: java from a JDK, Perl, bash or nc, with curl, wget and openssl as helpers. The result says which ran, and what the pod lacks is named before the test starts.' },
+      { kind: 'feature', area: 'dk8s', text: 'Run from: This pod | My machine. A pod with no runner is tested through a port-forward to a Service or the pod itself; targets outside the cluster are refused.' },
+      { kind: 'feature', area: 'dk8s', text: 'HTTP results show a status pill, size, Copy and Open in a REST tab, with Body and Headers in the code viewer and HTML as Source or a sandboxed Preview.' },
+      { kind: 'change', area: 'dk8s', text: 'Back walks the tabs you visited in a pod again before it leaves, and names the tab it goes to. All pods (Alt+Home) is still one press home.' },
+      { kind: 'change', area: 'dk8s', text: 'Connectivity redesigned: protocol cards grouped into Web, Databases and Messaging, a verdict card in green, amber or red, and a timeline of the steps.' },
+      { kind: 'change', area: 'dk8s', text: 'The Quick Search download menu has an icon, a colour and a description for every choice.' },
+    ],
+  },
+  {
     version: '3.4.7',
     date: '2026-12-05',
     headline: 'A Connectivity tab on every pod that can tell a database is there without logging in, a Back that leaves the pod in one press, downloads straight from Quick Search hits, and one Format control for every body.',
