@@ -49,6 +49,14 @@ export interface Release {
  */
 export const RELEASES: Release[] = [
   {
+    version: '3.4.13',
+    date: '2026-12-07',
+    headline: 'Every Settings page lines up with Appearance.',
+    lines: [
+      { kind: 'change', area: 'Settings', text: "Every page keeps a 24px margin on both sides with full-width cards between, and tabbed pages line their tabs up with the content." },
+    ],
+  },
+  {
     version: '3.4.12',
     date: '2026-12-07',
     headline: 'Git Sync carries the rest of what Daakia keeps, shows what a sync will send before it goes, and shares a dk8s kit and scratchpad folders with a team.',

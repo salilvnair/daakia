@@ -4,6 +4,20 @@ All notable changes to the Daakia API Client extension are documented here.
 
 ---
 
+## [3.4.13] — 2026-12-07
+
+Every Settings page lines up with Appearance.
+
+### Changed
+
+- Settings pages keep a 24px margin on both sides, with cards running the full
+  width between. Port forwarding's cards no longer touch the edges, and AI
+  Features, the dk8s, DKGH and log pages, Code Scan, LLM Provider, Keymap, Git
+  Sync, Vault, Bin, Theme, Terminal, Fields, About and Power Features match
+  Appearance. Pages with tabs line their tab row up with the content.
+
+---
+
 ## [3.4.12] — 2026-12-07
 
 Git Sync carries the rest of what Daakia keeps, shows what a sync will send
