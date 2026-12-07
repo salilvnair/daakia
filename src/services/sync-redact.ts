@@ -32,7 +32,7 @@ export function isSensitiveName(name: unknown): boolean {
 type Json = unknown;
 
 /** `[{ key, value }]` or `{ name: value }` — the two shapes headers and params come in. */
-function redactPairs(list: Json): Json {
+export function redactPairs(list: Json): Json {
   if (Array.isArray(list)) {
     return list.map(item => {
       if (!item || typeof item !== 'object') return item;
@@ -60,7 +60,7 @@ function redactPairs(list: Json): Json {
  */
 const AUTH_HARMLESS = /^(type|authType|grantType|grant_type|addTo|in|location|algorithm|scope|scopes|headerPrefix|prefix|region|service|tokenType|clientAuthentication|method|mode)$/i;
 
-function redactAuth(value: Json, key = ''): Json {
+export function redactAuth(value: Json, key = ''): Json {
   if (typeof value === 'string') return value === '' || AUTH_HARMLESS.test(key) ? value : REDACTED;
   if (Array.isArray(value)) return value.map(v => redactAuth(v, key));
   if (value && typeof value === 'object') {

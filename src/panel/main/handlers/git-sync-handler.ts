@@ -7,9 +7,19 @@ import {
   getGitStatus, ensureGitRepo, gitSyncNow, exportFullBundle, importFullBundle,
   getSyncIdentity, setSyncIdentityId, listTeam, showSharedInSwitcher, listTeamDk8sPrefs,
   listRemoteTeams, addTeamRemote, updateTeamRemote, removeTeamRemote, connectTeamRemote,
+  getSyncWhen, isPrivateLocked, previewSync, syncLog, restoreFromSync, remoteInventory, bringIn,
+  shareCounts, takeSyncedExtras, hasUnsyncedChanges,
+  setTeamShares, listTeamOffers, followTeamKit, copyTeamFolder,
   type TeamRemoteInput,
 } from '../../../services/git-sync';
+import { decideHold, saveMirror, type SyncMirror } from '../../../services/sync-extras';
+import { SYNC_GROUPS, type SyncGroup } from '../../../services/sync-preview';
+import { getVaultStatus, isVaultConfigured } from '../../../services/vault';
+import { getSetting } from '../../../storage/db';
 import { handleGetWorkspaces } from './workspace-handler';
+import { handleGetUiState, handleGetWorkspaceSnapshot } from './ui-state-handler';
+import { handleScratchpadsGet } from './scratchpad-handler';
+import { topScratchFolders } from '../../../services/sync-team-share';
 
 type PostMessage = (msg: unknown) => void;
 
@@ -28,8 +38,23 @@ export function handleGitSyncGetSettings(post: PostMessage): void {
       syncEnvironments: scope.environments,
       syncAiConfig: scope.aiConfig,
       syncThemes: scope.themes,
+      syncScratchpads: scope.scratchpads,
+      syncSettings: scope.settings,
+      syncWorkspaces: scope.workspaces,
+      syncDk8sKit: scope.dk8sKit,
+      syncDkghBoards: scope.dkghBoards,
+      syncAuditChoices: scope.auditChoices,
+      syncAiChats: scope.aiChats,
       showSharedInSwitcher: showSharedInSwitcher(),
+      syncWhen: getSyncWhen(),
+      lockPrivate: isPrivateLocked(),
     },
+    /* For the lock: it needs a vault passphrase, and an unlocked vault to sync. */
+    vault: { configured: isVaultConfigured(), unlocked: getVaultStatus().unlocked },
+    shareCounts: shareCounts(),
+    /* Your top-level scratchpad folders, to pick which a team gets. */
+    scratchFolders: topScratchFolders(),
+    unsynced: hasUnsyncedChanges(),
     identity: getSyncIdentity(),
     team: listTeam(),
     /* Your remote and every team's, with who is on each. */
@@ -153,4 +178,91 @@ export function handleGitSyncSetIdentity(msg: { id?: string }, post: PostMessage
  */
 export function handleDk8sTeamPrefs(post: PostMessage): void {
   post({ type: 'dk8s:teamPrefs', sources: listTeamDk8sPrefs() });
+}
+
+// ─── Before it leaves, going back, a new machine ─────────────────────────────
+
+const asGroups = (raw: unknown): SyncGroup[] =>
+  Array.isArray(raw) ? raw.filter((g): g is SyncGroup => (SYNC_GROUPS as readonly string[]).includes(String(g))) : [];
+
+export async function handleGitSyncPreview(post: PostMessage): Promise<void> {
+  post({ type: 'gitSync:previewData', preview: await previewSync() });
+}
+
+/** "Keep it out" or "Send it anyway", then the preview again with the decision in it. */
+export async function handleGitSyncDecideHold(msg: { key?: string; decision?: string }, post: PostMessage): Promise<void> {
+  const decision = msg.decision === 'send' ? 'send' : 'out';
+  decideHold(String(msg.key ?? ''), decision);
+  await handleGitSyncPreview(post);
+}
+
+export async function handleGitSyncLog(post: PostMessage): Promise<void> {
+  post({ type: 'gitSync:logData', entries: await syncLog() });
+}
+
+export async function handleGitSyncRestore(msg: { sha?: string; groups?: unknown }, post: PostMessage): Promise<void> {
+  const result = await restoreFromSync(String(msg.sha ?? ''), asGroups(msg.groups));
+  post({ type: 'gitSync:restoreResult', result });
+}
+
+export async function handleGitSyncInventory(post: PostMessage): Promise<void> {
+  post({ type: 'gitSync:inventoryData', inventory: await remoteInventory() });
+}
+
+export async function handleGitSyncBringIn(msg: { groups?: unknown }, post: PostMessage): Promise<void> {
+  const result = await bringIn(asGroups(msg.groups));
+  post({ type: 'gitSync:syncResult', result });
+  await handleGitSyncGetStatus(post);
+  handleGitSyncGetSettings(post);
+}
+
+/** Choose whether a team gets your dk8s kit, and which scratchpad folders. */
+export function handleGitSyncTeamShares(msg: { id?: string; kit?: unknown; folders?: unknown }, post: PostMessage): void {
+  const result = setTeamShares(String(msg.id ?? ''), {
+    ...(msg.kit !== undefined ? { kit: msg.kit === true } : {}),
+    ...(Array.isArray(msg.folders) ? { folders: msg.folders.map(String) } : {}),
+  });
+  if (!result.ok) post({ type: 'gitSync:teamResult', result });
+  handleGitSyncGetSettings(post);
+}
+
+/** What teammates share beyond workspaces: dk8s kits and scratchpad folders. */
+export function handleGitSyncTeamOffers(post: PostMessage): void {
+  post({ type: 'gitSync:teamOffersData', offers: listTeamOffers() });
+}
+
+export function handleGitSyncFollowKit(msg: { ownerId?: string; on?: unknown }, post: PostMessage): void {
+  const result = followTeamKit(String(msg.ownerId ?? ''), msg.on === true);
+  post({ type: 'gitSync:teamOfferResult', result });
+  handleGitSyncTeamOffers(post);
+  handleDk8sTeamPrefs(post);
+}
+
+export function handleGitSyncCopyTeamFolder(msg: { ownerId?: string; folderId?: string }, post: PostMessage): void {
+  const result = copyTeamFolder(String(msg.ownerId ?? ''), String(msg.folderId ?? ''));
+  post({ type: 'gitSync:teamOfferResult', result });
+  handleGitSyncTeamOffers(post);
+  if (result.ok) handleScratchpadsGet(post);
+}
+
+/** The webview's copy of what only it can read: DkGH board views and audit choices. */
+export function handleSyncMirrorSave(msg: { mirror?: unknown }): void {
+  if (msg.mirror && typeof msg.mirror === 'object') saveMirror(msg.mirror as SyncMirror);
+}
+
+/**
+ * After a sync: the groups that live outside collections and history. Sent
+ * only when the import changed something, so a sync that brought nothing in
+ * does not redraw the settings or reset a scroll position.
+ */
+export function handleSyncedExtras(post: PostMessage): void {
+  const x = takeSyncedExtras();
+  if (x.changed) {
+    const defaults = { followRedirects: true, sslVerification: true, timeout: 0, encoding: 'enable', saveResponseInHistory: true, proxy: { mode: 'none' } };
+    post({ type: 'settingsData', settings: { ...defaults, ...(getSetting<Record<string, unknown>>('general') ?? {}) } });
+    handleGetUiState(post);
+    handleGetWorkspaceSnapshot(post);
+    handleScratchpadsGet(post);
+  }
+  if (x.mirror) post({ type: 'syncMirror:apply', mirror: x.mirror });
 }

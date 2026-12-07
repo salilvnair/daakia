@@ -81,6 +81,46 @@ function ensureGlobalEnvironment(environments: Environment[]): Environment[] {
   return next;
 }
 
+// ─── Which environment is active when nothing says ──────────────────────────
+//
+// There is always one, as long as you have any: the one you had, else the one
+// you had before that, else the first. "None" was a state you could land in
+// without choosing it (a fresh workspace, a sync, deleting the active one), and
+// in it every {{variable}} that only an environment defines went out
+// unresolved, with the toolbar selector blank. Global still applies under
+// whichever is active, as before.
+
+const RECENT_KEY = 'daakia.env.recentActive';
+const RECENT_MAX = 20;
+
+function readRecent(): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+  } catch { return []; }
+}
+
+/** Remember an environment as the latest one you used. */
+function remember(id: string | null | undefined): void {
+  if (!id || id === GLOBAL_ENV_ID) return;
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify([id, ...readRecent().filter(x => x !== id)].slice(0, RECENT_MAX)));
+  } catch { /* storage full or off: the first environment is still a default */ }
+}
+
+/**
+ * The environment to make active: `wanted` if it is one of yours, else the
+ * most recent you used that still exists, else the first. Global only when you
+ * have no other.
+ */
+export function pickActiveEnv(environments: Environment[], wanted: string | null | undefined): string {
+  const custom = environments.filter(e => e.id !== GLOBAL_ENV_ID);
+  if (!custom.length) return GLOBAL_ENV_ID;
+  if (wanted && custom.some(e => e.id === wanted)) return wanted;
+  const recent = readRecent().find(id => custom.some(e => e.id === id));
+  return recent ?? custom[0].id;
+}
+
 export const useEnvStore = create<EnvState>((set, get) => ({
   environments: [createGlobalEnvironment()],
   activeEnvId: GLOBAL_ENV_ID,
@@ -96,6 +136,7 @@ export const useEnvStore = create<EnvState>((set, get) => ({
       environments: ensureGlobalEnvironment([...s.environments, env]),
       activeEnvId: env.id,
     }));
+    remember(env.id);
     return env.id;
   },
 
@@ -105,7 +146,7 @@ export const useEnvStore = create<EnvState>((set, get) => ({
       const envs = ensureGlobalEnvironment(s.environments.filter(e => e.id !== id));
       return {
         environments: envs,
-        activeEnvId: s.activeEnvId === id ? GLOBAL_ENV_ID : s.activeEnvId,
+        activeEnvId: s.activeEnvId === id ? pickActiveEnv(envs, null) : s.activeEnvId,
       };
     });
   },
@@ -135,7 +176,11 @@ export const useEnvStore = create<EnvState>((set, get) => ({
     return newId;
   },
 
-  setActiveEnvironment: (id) => set({ activeEnvId: id || GLOBAL_ENV_ID }),
+  setActiveEnvironment: (id) => {
+    const next = pickActiveEnv(get().environments, id);
+    remember(next);
+    set({ activeEnvId: next });
+  },
 
   updateVariables: (envId, variables) => {
     set(s => ({
@@ -177,8 +222,9 @@ export const useEnvStore = create<EnvState>((set, get) => ({
     const next = ensureGlobalEnvironment(environments);
     set({
       environments: next,
-      activeEnvId: activeEnvId && next.some(env => env.id === activeEnvId) ? activeEnvId : GLOBAL_ENV_ID,
+      activeEnvId: pickActiveEnv(next, activeEnvId),
     });
+    remember(get().activeEnvId);
   },
 
   requestEditEnv: (envId) => set({ pendingEditEnvId: envId }),

@@ -24,6 +24,9 @@ export interface RemoteTeamInfo {
   cloned: boolean;
   members: { id: string; name: string; isMe: boolean; shared: { id: string; name: string }[] }[];
   sharedByMe: number;
+  /** Teams only: whether it gets your dk8s kit, and which scratchpad folders. */
+  shareKit?: boolean;
+  shareScratchFolders?: { id: string; name: string }[];
   lastSync?: { at: string; ok: boolean; message: string };
 }
 
@@ -68,7 +71,7 @@ export function GitSyncRemotes({ remotes, syncing }: { remotes: RemoteTeamInfo[]
   const teams = remotes.filter(r => r.id !== 'main').length;
 
   return (
-    <div className="max-w-[760px] flex flex-col gap-3">
+    <div className="flex flex-col gap-3">
       <div>
         <p className="text-[13px] font-medium text-[var(--color-text-primary)]">Remotes and teams</p>
         <p className="text-[11px] text-[var(--color-text-muted)] mt-0.5">

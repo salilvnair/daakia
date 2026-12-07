@@ -101,7 +101,7 @@ import { handleMcpConnect, handleMcpDisconnect, handleMcpCallTool, handleMcpGetP
 import { handleAiMcpConnect, handleAiMcpDisconnect, cleanupAiMcpClients } from './handlers/ai-mcp-handler';
 import { handleSaveUiState, handleGetUiState, handleSaveWorkspaceSnapshot, handleGetWorkspaceSnapshot } from './handlers/ui-state-handler';
 import {
-  handleGitSyncGetSettings, handleGitSyncSaveSettings, handleGitSyncGetStatus,
+  handleGitSyncGetSettings, handleGitSyncPreview, handleGitSyncDecideHold, handleGitSyncLog, handleGitSyncRestore, handleGitSyncInventory, handleGitSyncBringIn, handleGitSyncTeamShares, handleGitSyncTeamOffers, handleGitSyncFollowKit, handleGitSyncCopyTeamFolder, handleSyncMirrorSave, handleSyncedExtras, handleGitSyncSaveSettings, handleGitSyncGetStatus,
   handleGitSyncInit, handleGitSyncNow, handleGitSyncExportOnly, handleGitSyncImportOnly, handleGitSyncSetIdentity,
   handleGitSyncAddTeam, handleGitSyncUpdateTeam, handleGitSyncRemoveTeam, handleGitSyncConnectTeam,
   handleDk8sTeamPrefs,
@@ -189,7 +189,7 @@ import {
   handleDkghScheduleRan, disposeDkgh, handleDkghFieldMap, handleDkghLabelsFrom,
   handleDkghSearchIssues, handleDkghPlanCreate, handleDkghApplyCreate,
 } from './handlers/dkgh-handler';
-import { scheduleAutoExport, COLLECTION_MUTATION_TYPES, SCRIPT_MUTATION_TYPES, startAutoSyncTimer, stopAutoSyncTimer } from '../../services/git-sync';
+import { scheduleAutoExport, COLLECTION_MUTATION_TYPES, SCRIPT_MUTATION_TYPES, startAutoSyncTimer, stopAutoSyncTimer, syncOnClose } from '../../services/git-sync';
 import {
   initSmWorkflowStorage,
   handleSmWorkflowGetAll,
@@ -329,6 +329,8 @@ export class MainPanel {
     disposePortForwards();
     disposeDkgh();
     stopAutoSyncTimer();
+    /* "On start and on close": send what changed since the last sync. */
+    void syncOnClose();
     disposeMonitors();
     cleanupAllWsConnections();
     cleanupAllSseConnections();
@@ -385,6 +387,8 @@ export class MainPanel {
     handleGetWorkspaces(this._post);
     /* And the dk8s questions that travel with them. */
     handleDk8sTeamPrefs(this._post);
+    /* Settings, the dk8s kit, tabs, scratchpads, boards and audit choices. */
+    handleSyncedExtras(this._post);
   }
 
   // ────────────────── Message Router ──────────────────
@@ -1921,6 +1925,18 @@ export class MainPanel {
       case 'gitSync:dk8sTeamPrefs':
         handleDk8sTeamPrefs(this._post);
         break;
+      case 'gitSync:teamShares':
+        handleGitSyncTeamShares(msg as { id?: string; kit?: unknown; folders?: unknown }, this._post);
+        break;
+      case 'gitSync:teamOffers':
+        handleGitSyncTeamOffers(this._post);
+        break;
+      case 'gitSync:followKit':
+        handleGitSyncFollowKit(msg as { ownerId?: string; on?: unknown }, this._post);
+        break;
+      case 'gitSync:copyTeamFolder':
+        handleGitSyncCopyTeamFolder(msg as { ownerId?: string; folderId?: string }, this._post);
+        break;
       case 'gitSync:addTeam':
         void handleGitSyncAddTeam(msg as { team?: unknown }, this._post);
         break;
@@ -1933,6 +1949,27 @@ export class MainPanel {
         break;
       case 'gitSync:connectTeam':
         void handleGitSyncConnectTeam(msg as { id?: string }, this._post);
+        break;
+      case 'gitSync:preview':
+        void handleGitSyncPreview(this._post);
+        break;
+      case 'gitSync:decideHold':
+        void handleGitSyncDecideHold(msg as { key?: string; decision?: string }, this._post);
+        break;
+      case 'gitSync:log':
+        void handleGitSyncLog(this._post);
+        break;
+      case 'gitSync:restore':
+        void handleGitSyncRestore(msg as { sha?: string; groups?: unknown }, this._post).then(() => this._broadcastSyncedData());
+        break;
+      case 'gitSync:inventory':
+        void handleGitSyncInventory(this._post);
+        break;
+      case 'gitSync:bringIn':
+        void handleGitSyncBringIn(msg as { groups?: unknown }, this._post).then(() => { this._broadcastSyncedData(); this._restartAutoSyncTimer(); });
+        break;
+      case 'syncMirror:save':
+        handleSyncMirrorSave(msg as { mirror?: unknown });
         break;
 
       // ── Vault (Environments secret encryption) ──

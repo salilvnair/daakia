@@ -846,7 +846,7 @@ function PowerFeaturesPanel() {
   const tools = POWER_SUBTABS.filter(t => !t.flag || isEnabled(t.flag));
 
   return (
-    <div className="px-5 py-4 flex flex-col gap-3">
+    <div className="p-6 flex flex-col gap-3">
       <div>
         <p className="text-[14px] font-semibold text-[var(--color-text-primary)]">Power Features</p>
         <p className="text-[11px] text-[var(--color-text-muted)] mt-0.5">Advanced tools — click any card to open</p>

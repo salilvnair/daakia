@@ -9,6 +9,8 @@
  * Deliberately out of scope: audit logs, cookies, AI conversations, script
  * console logs, ui_audit — those stay hard-deleted, unchanged from before.
  */
+import { importSnapshotFiles } from './git-sync';
+import type { SyncGroup } from './sync-preview';
 import {
   insertTrashEntry, getTrashEntries, getTrashEntry, getTrashGroup, getTrashCounts,
   deleteTrashEntry, deleteTrashGroup, emptyTrash, purgeExpiredTrash, type TrashEntry, type TrashCategory,
@@ -136,6 +138,13 @@ function restoreEnvironmentEntry(entry: TrashEntry): void {
   upsertEnvironment({ id: row.id, name: row.name, variables: row.variables, is_active: 0 });
 }
 
+/** Undo a Git Sync restore: bring back the groups as they were just before it. */
+function restoreSyncSnapshot(entry: TrashEntry): void {
+  const doc = JSON.parse(entry.data) as { groups?: SyncGroup[]; files?: Record<string, string> };
+  if (!doc.files || !Array.isArray(doc.groups)) return;
+  importSnapshotFiles(doc.files, doc.groups);
+}
+
 // ─── Restore / permanent-delete dispatch ───────────────────────────────────
 
 const RESTORERS: Record<TrashCategory, (entry: TrashEntry) => void> = {
@@ -144,6 +153,7 @@ const RESTORERS: Record<TrashCategory, (entry: TrashEntry) => void> = {
   collection_request: restoreCollectionRequestEntry,
   mock_server: restoreMockServerEntry,
   environment: restoreEnvironmentEntry,
+  sync_snapshot: restoreSyncSnapshot,
 };
 
 /**

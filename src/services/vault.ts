@@ -30,6 +30,16 @@ const SETTING_SALT = 'vaultSalt';
 const SETTING_VERIFIER = 'vaultVerifier';
 
 let _cachedKey: Buffer | null = null;
+/*
+  The passphrase itself, while unlocked — for Git Sync's locked private folder.
+  The vault's own key cannot do that job: it is derived with this machine's
+  salt, so your other machine, with the same passphrase, derives a different
+  key. The sync key is derived from the passphrase and your sync id instead,
+  which both machines share. Held exactly as long as `_cachedKey` (which opens
+  everything anyway), and dropped with it.
+*/
+let _unlockedPassphrase: string | null = null;
+const _syncKeys = new Map<string, Buffer>();
 
 // ─── Key derivation ─────────────────────────────────────────────────────────
 
@@ -171,6 +181,8 @@ export async function setVaultPassphrase(passphrase: string): Promise<{ ok: bool
   setSetting(SETTING_VERIFIER, verifierFor(key));
   await storeVaultPassphrase(passphrase);
   _cachedKey = key;
+  _unlockedPassphrase = passphrase;
+  _syncKeys.clear();
   const migratedCount = migrateExistingSecrets(key);
   return { ok: true, message: 'Vault configured — secret environment values are now encrypted on disk.', migratedCount };
 }
@@ -182,6 +194,8 @@ export async function unlockVault(passphrase: string): Promise<{ ok: boolean; me
   const key = deriveKey(passphrase, getOrCreateSalt());
   if (verifierFor(key) !== verifier) return { ok: false, message: 'Incorrect passphrase.' };
   _cachedKey = key;
+  _unlockedPassphrase = passphrase;
+  _syncKeys.clear();
   await storeVaultPassphrase(passphrase);
   return { ok: true, message: 'Vault unlocked.' };
 }
@@ -199,6 +213,8 @@ export async function tryAutoUnlockFromKeychain(): Promise<boolean> {
  * (`decryptIfNeeded` masks them) until unlocked again. Does not touch stored data. */
 export function lockVault(): void {
   _cachedKey = null;
+  _unlockedPassphrase = null;
+  _syncKeys.clear();
 }
 
 /** Permanently forgets the passphrase (DB verifier + OS keychain copy). Existing encrypted
@@ -262,7 +278,38 @@ export function countEncryptedSecrets(): number {
 export async function clearVault(): Promise<{ revertedCount: number; strandedCount: number }> {
   const revertedCount = _cachedKey ? revertSecretsToPlaintext(_cachedKey) : 0;
   _cachedKey = null;
+  _unlockedPassphrase = null;
+  _syncKeys.clear();
   deleteSetting(SETTING_VERIFIER);
   await deleteVaultPassphrase();
   return { revertedCount, strandedCount: countEncryptedSecrets() };
+}
+
+// ─── Git Sync: the locked private folder ─────────────────────────────────────
+
+export interface SyncCipher {
+  encrypt(plaintext: string): string;
+  /** Throws when the text was locked with another passphrase or sync id. */
+  decrypt(encoded: string): string;
+}
+
+/**
+ * Encryption for one sync id's private folder, or undefined while the vault is
+ * locked. Same passphrase and same sync id on two machines give the same key,
+ * which is what lets your other machine open what this one locked.
+ */
+export function syncCipher(syncId: string): SyncCipher | undefined {
+  if (!_unlockedPassphrase) return undefined;
+  let key = _syncKeys.get(syncId);
+  if (!key) {
+    key = deriveKey(_unlockedPassphrase, Buffer.from(`daakia-sync-lock-v1:${syncId}`).toString('base64'));
+    _syncKeys.set(syncId, key);
+  }
+  const k = key;
+  return { encrypt: t => encryptValue(t, k), decrypt: e => decryptValue(e, k) };
+}
+
+/** Whether a vault passphrase has been set at all (locked or not). */
+export function isVaultConfigured(): boolean {
+  return !!getSetting<string>(SETTING_VERIFIER);
 }

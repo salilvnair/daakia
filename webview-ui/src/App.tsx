@@ -8,6 +8,7 @@ import '@salilvnair/convengine-chat/style.css';
 import { installDaakiaBridges } from './ai/DaakiaVsCodeBridge';
 import { installKeyboardListener } from './services/keyboard';
 import { installPasteBridge } from './services/keyboard/paste-bridge';
+import { installSyncMirror } from './services/sync-mirror';
 import { newTabLikeActive, newScratchpadOfChosenType } from './services/keyboard/new-tab-like-active';
 import { useScanStore } from './store/scan-store';
 import { installExportToasts } from './components/k8s/export-toasts';
@@ -323,6 +324,8 @@ export default function App() {
   useEffect(() => installKeyboardListener(), []);
   /* Ctrl+V, which a webview cannot do for itself — see `paste-bridge`. */
   useEffect(() => installPasteBridge(), []);
+  /* DkGH board views and audit choices, for Git Sync — see services/sync-mirror. */
+  useEffect(() => installSyncMirror(), []);
   /* Where a log download went, or why it did not — from any tab. */
   useEffect(() => installExportToasts(), []);
 

@@ -206,12 +206,6 @@ export function EnvironmentsPanel({ createSignal = 0 }: {
     if (isGlobal) {
       return [
         { id: 'edit', label: 'Edit', shortcut: 'E', icon: <RenameIcon size={14} style={{ color: 'var(--color-ctx-rename)' }} />, onClick: () => { openEditModal(envId); setRowMenu(null); } },
-        { id: 'sep-import', label: '', separator: true },
-        { id: 'import-postman',  label: 'Import from Postman',  shortcut: 'P', icon: <FolderImportIcon size={14} style={{ color: 'var(--color-info)' }} />, onClick: () => { postMsg({ type: 'importEnvironmentsPostman' }); setRowMenu(null); } },
-        { id: 'import-insomnia', label: 'Import from Insomnia', shortcut: 'I', icon: <FolderImportIcon size={14} style={{ color: 'var(--color-info)' }} />, onClick: () => { postMsg({ type: 'importEnvironmentsInsomnia' }); setRowMenu(null); } },
-        { id: 'import-json',     label: 'Import Daakia JSON',   shortcut: 'J', icon: <FolderImportIcon size={14} style={{ color: 'var(--color-info)' }} />, onClick: () => { postMsg({ type: 'importEnvironmentsJson' }); setRowMenu(null); } },
-        { id: 'import-dotenv',   label: 'Import .env file',     shortcut: '.', icon: <FolderImportIcon size={14} style={{ color: 'var(--color-info)' }} />, onClick: () => { postMsg({ type: 'importEnvironmentsDotEnv' }); setRowMenu(null); } },
-        { id: 'sep-export', label: '', separator: true },
         { id: 'export', label: 'Export as JSON', shortcut: 'X', icon: <FolderExportIcon size={14} style={{ color: 'var(--color-warning)' }} />, onClick: () => { exportOne(envId); setRowMenu(null); } },
       ] as DuiContextMenuItem[];
     }
@@ -327,16 +321,26 @@ export function EnvironmentsPanel({ createSignal = 0 }: {
         position={headerMenu?.kind === 'importExport' ? { x: headerMenu.x - 220, y: headerMenu.y } : undefined}
         onClose={() => setHeaderMenu(null)}
         items={lockEdits([
-          { id: 'import-postman',  label: 'Import from Postman',      shortcut: 'P', icon: <FolderImportIcon size={14} style={{ color: 'var(--color-info)' }} />, onClick: () => { postMsg({ type: 'importEnvironmentsPostman' }); setHeaderMenu(null); } },
-          { id: 'import-insomnia', label: 'Import from Insomnia',     shortcut: 'I', icon: <FolderImportIcon size={14} style={{ color: 'var(--color-info)' }} />, onClick: () => { postMsg({ type: 'importEnvironmentsInsomnia' }); setHeaderMenu(null); } },
-          { id: 'import-json',     label: 'Import Daakia JSON',       shortcut: 'J', icon: <FolderImportIcon size={14} style={{ color: 'var(--color-info)' }} />, onClick: () => { postMsg({ type: 'importEnvironmentsJson' }); setHeaderMenu(null); } },
-          { id: 'import-dotenv',   label: 'Import .env file',         shortcut: '.', icon: <FolderImportIcon size={14} style={{ color: 'var(--color-info)' }} />, onClick: () => { postMsg({ type: 'importEnvironmentsDotEnv' }); setHeaderMenu(null); } },
-          { id: 'sep1', label: '', separator: true },
-          { id: 'export-json',     label: 'Export as Daakia JSON',    shortcut: 'E', icon: <FolderExportIcon size={14} style={{ color: 'var(--color-warning)' }} />, onClick: () => { exportAll(); setHeaderMenu(null); } },
-          { id: 'export-postman',  label: 'Export as Postman',        shortcut: 'M', icon: <FolderExportIcon size={14} style={{ color: 'var(--color-warning)' }} />, onClick: () => { postMsg({ type: 'exportEnvironmentsPostman', environments, activeEnvId }); setHeaderMenu(null); } },
-          { id: 'export-bruno',    label: 'Export as Bruno .env',     shortcut: 'B', icon: <FolderExportIcon size={14} style={{ color: 'var(--color-warning)' }} />, onClick: () => { postMsg({ type: 'exportEnvironmentsBruno', environments, activeEnvId }); setHeaderMenu(null); } },
-          { id: 'export-insomnia', label: 'Export as Insomnia',       shortcut: 'N', icon: <FolderExportIcon size={14} style={{ color: 'var(--color-warning)' }} />, onClick: () => { postMsg({ type: 'exportEnvironmentsInsomnia', environments, activeEnvId }); setHeaderMenu(null); } },
-          { id: 'export-httpie',   label: 'Export as HTTPie session',  shortcut: 'H', icon: <FolderExportIcon size={14} style={{ color: 'var(--color-warning)' }} />, onClick: () => { postMsg({ type: 'exportEnvironmentsHttpie', environments, activeEnvId }); setHeaderMenu(null); } },
+          /* Grouped like Collections: two rows, each opening where the file comes from or goes. */
+          {
+            id: 'import', label: 'Import', icon: <FolderImportIcon size={14} style={{ color: 'var(--color-info)' }} />,
+            children: [
+              { id: 'import-postman',  label: 'Postman',     shortcut: 'P', icon: <FolderImportIcon size={14} style={{ color: 'var(--color-method-post)' }} />, onClick: () => { postMsg({ type: 'importEnvironmentsPostman' }); setHeaderMenu(null); } },
+              { id: 'import-insomnia', label: 'Insomnia',    shortcut: 'I', icon: <FolderImportIcon size={14} style={{ color: 'var(--color-protocol-ai)' }} />, onClick: () => { postMsg({ type: 'importEnvironmentsInsomnia' }); setHeaderMenu(null); } },
+              { id: 'import-json',     label: 'Daakia JSON', shortcut: 'J', icon: <FolderImportIcon size={14} style={{ color: 'var(--color-accent)' }} />, onClick: () => { postMsg({ type: 'importEnvironmentsJson' }); setHeaderMenu(null); } },
+              { id: 'import-dotenv',   label: '.env file',   shortcut: '.', icon: <FolderImportIcon size={14} style={{ color: 'var(--color-success)' }} />, onClick: () => { postMsg({ type: 'importEnvironmentsDotEnv' }); setHeaderMenu(null); } },
+            ],
+          },
+          {
+            id: 'export', label: 'Export', icon: <FolderExportIcon size={14} style={{ color: 'var(--color-warning)' }} />,
+            children: [
+              { id: 'export-json',     label: 'Daakia JSON',     shortcut: 'E', icon: <FolderExportIcon size={14} style={{ color: 'var(--color-accent)' }} />, onClick: () => { exportAll(); setHeaderMenu(null); } },
+              { id: 'export-postman',  label: 'Postman',         shortcut: 'M', icon: <FolderExportIcon size={14} style={{ color: 'var(--color-method-post)' }} />, onClick: () => { postMsg({ type: 'exportEnvironmentsPostman', environments, activeEnvId }); setHeaderMenu(null); } },
+              { id: 'export-bruno',    label: 'Bruno .env',      shortcut: 'B', icon: <FolderExportIcon size={14} style={{ color: 'var(--color-warning)' }} />, onClick: () => { postMsg({ type: 'exportEnvironmentsBruno', environments, activeEnvId }); setHeaderMenu(null); } },
+              { id: 'export-insomnia', label: 'Insomnia',        shortcut: 'N', icon: <FolderExportIcon size={14} style={{ color: 'var(--color-protocol-ai)' }} />, onClick: () => { postMsg({ type: 'exportEnvironmentsInsomnia', environments, activeEnvId }); setHeaderMenu(null); } },
+              { id: 'export-httpie',   label: 'HTTPie session',  shortcut: 'H', icon: <FolderExportIcon size={14} style={{ color: 'var(--color-primary)' }} />, onClick: () => { postMsg({ type: 'exportEnvironmentsHttpie', environments, activeEnvId }); setHeaderMenu(null); } },
+            ],
+          },
         ] as DuiContextMenuItem[], canEdit, ENVIRONMENT_EDIT_IDS)}
       />
 

@@ -235,9 +235,6 @@ export function HistoryPanel({ protocol = 'rest' }: { protocol?: string }) {
   const openHeaderMenu = (e: React.MouseEvent) => {
     const close = () => setHeaderMenu(null);
     const items: DuiContextMenuItem[] = [
-      { id: 'expand-all', label: 'Expand all', icon: <ExpandAllIcon size={14} className="text-[var(--color-info)]" />, onClick: () => { expandAllGroups(); close(); } },
-      { id: 'collapse-all', label: 'Collapse all', icon: <CollapseAllIcon size={14} className="text-[var(--color-warning)]" />, onClick: () => { collapseAllGroups(); close(); } },
-      { id: 'sep-export', label: '', separator: true },
       // Whole-history scope — export only, no "Save to Collection" (dumping every request ever
       // made into one collection isn't a meaningful action the way a single day/month's worth is).
       { id: 'export-all', label: 'Export as JSON', shortcut: 'E', icon: <DownloadIcon size={14} style={{ color: 'var(--color-warning)' }} />, onClick: () => { exportHistoryItems(history, 'all'); close(); } },
@@ -570,7 +567,20 @@ export function HistoryPanel({ protocol = 'rest' }: { protocol?: string }) {
 
       {/* Actions row */}
       {history.length > 0 && (
-        <div className="flex items-center justify-end px-3 py-1.5 border-b border-[var(--color-surface-border)]">
+        <div className="flex items-center justify-end gap-1.5 px-3 py-1.5 border-b border-[var(--color-surface-border)]">
+          {/* Beside the menu, as in Collections: one click, not two. */}
+          <IconButtonView
+            icon={<ExpandAllIcon size={13} className="text-[var(--color-info)]" />}
+            size="sm"
+            tooltip="Expand all"
+            onClick={expandAllGroups}
+          />
+          <IconButtonView
+            icon={<CollapseAllIcon size={13} className="text-[var(--color-warning)]" />}
+            size="sm"
+            tooltip="Collapse all"
+            onClick={collapseAllGroups}
+          />
           <IconButtonView
             icon={<MoreVerticalIcon size={14} style={{ color: 'var(--color-text-muted)' }} />}
             size="sm"
