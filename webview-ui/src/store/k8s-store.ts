@@ -44,9 +44,6 @@ export interface RuntimeMark {
   label: string;
 }
 
-/** Same shape as `rest.subtab.<id>` and friends — see setScopedPref. */
-const DETAIL_TAB_PREF = 'dk8s.detailTab.';
-
 /** Mirrors services/k8s/k8s-access.ts. */
 export interface Access {
   logs: boolean;
@@ -1298,16 +1295,14 @@ export const useK8sStore = create<K8sState>((set, get) => ({
     // that gets someone reading the wrong pod's stack trace.
     set({
       detail: pod,
-      // Back to the tab you were reading on this pod.
+      // A pod opens on Logs, every time and from anywhere.
       //
-      // Every open reset to Logs, so going to Doctor, taking a dump, following
-      // it into the analyzer and coming back put you on Logs with the Doctor
-      // tab looking untouched. Stored the same way every other panel stores its
-      // subtab — a `prefs` entry in the ui_state row — so it also survives a
-      // reload, and keyed by namespace/name rather than uid so a value written
-      // for a pod is still readable by eye in the database.
-      detailTab: (useUiStateStore.getState()
-        .prefs[`${DETAIL_TAB_PREF}${pod.namespace}/${pod.name}`] as DetailTab | undefined) ?? 'logs',
+      // It used to open on whichever tab that pod was last left on, remembered
+      // per pod and across reloads. Leave one pod on Terminal and, days later,
+      // opening it put you in a shell when you came to read its log. Back
+      // still returns to the tab you came from: that is carried by the nav
+      // entry, not by a remembered preference.
+      detailTab: 'logs',
       logs: [], logStatus: 'loading', logDetail: undefined, logDropped: 0, logReceived: 0, logPaused: false,
       logRequestedAt: Date.now(),
       logFilter: '', logLevels: [], logFieldFilters: [], logFollow: true, logLive: false, logOnlyErrors: false,
@@ -1370,10 +1365,6 @@ export const useK8sStore = create<K8sState>((set, get) => ({
     const pod = get().detail;
     const left = get().detailTab;
     if (pod && !opts?.noHistory && left !== detailTab) get().pushNav({ kind: 'pod', pod, tab: left });
-    if (pod) {
-      useUiStateStore.getState()
-        .setScopedPref(DETAIL_TAB_PREF, `${pod.namespace}/${pod.name}`, detailTab);
-    }
     set({ detailTab });
 
     /*

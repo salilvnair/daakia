@@ -46,6 +46,23 @@ describe('Back walks the way the reader came', () => {
     expect(k().navBack).toEqual([]);
   });
 
+  it('opens every pod on Logs, whatever tab this or another pod was left on', () => {
+    const k = () => useK8sStore.getState();
+    k().openDetail(pod('a'));
+    k().setDetailTab('terminal');
+    k().goAllPods();
+    k().openDetail(pod('b'));
+    expect(here()).toBe('b/logs');
+    k().goAllPods();
+    k().openDetail(pod('a'));
+    expect(here()).toBe('a/logs');
+    // Back is what returns to a tab, not opening the pod again.
+    k().setDetailTab('terminal');
+    k().openDetail(pod('b'));
+    expect(here()).toBe('b/logs');
+    k().popNav(); expect(here()).toBe('a/terminal');
+  });
+
   it('remembers another Daakia tab, or the search results, when told', () => {
     const k = () => useK8sStore.getState();
     k().openDetail(pod('a'), { from: { kind: 'app', tabId: 'ai-1' } });

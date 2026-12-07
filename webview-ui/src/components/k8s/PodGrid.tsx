@@ -1982,8 +1982,7 @@ export function PodGrid() {
         onTestPv={setPvCheck}
         onOpen={(pod, tab) => {
           openDetail(pod);
-          // The tab is set after opening, because opening resets it to
-          // whatever this pod was last looked at on.
+          // The tab is set after opening, because opening puts every pod on Logs.
           if (tab) setDetailTab(tab);
         }}
       />
