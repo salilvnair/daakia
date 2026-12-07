@@ -59,8 +59,20 @@ describe('names', () => {
 });
 
 describe('a new scratchpad', () => {
+  it('waits for the list before naming one, so it is not another scratchpad1 in no folder', () => {
+    useScratchpadStore.setState({ loaded: false, requested: false, files: [], folders: [], defaultFolderId: '' });
+    expect(useScratchpadStore.getState().create('json')).toBeUndefined();
+    expect(posted).toContainEqual({ type: 'scratchpads:get' });
+    expect(useScratchpadStore.getState().files).toEqual([]);
+
+    useScratchpadStore.getState().hydrate({ folders, files: [pad({})], defaultFolderId: DEFAULT });
+    const made = useScratchpadStore.getState().files.filter(f => f.id !== 'p1');
+    expect(made).toHaveLength(1);
+    expect(made[0]).toMatchObject({ name: 'scratchpad2', folderId: DEFAULT, type: 'json' });
+  });
+
   it('goes to the default folder, opens in a tab, and is saved', () => {
-    const p = useScratchpadStore.getState().create('sql');
+    const p = useScratchpadStore.getState().create('sql')!;
     expect(p).toMatchObject({ name: 'scratchpad1', type: 'sql', folderId: DEFAULT, content: '' });
     const tab = useTabsStore.getState().tabs.find(t => t.scratchpadId === p.id);
     expect(tab).toMatchObject({ type: 'scratchpad', name: 'scratchpad1.sql' });
@@ -69,7 +81,7 @@ describe('a new scratchpad', () => {
   });
 
   it('goes to the folder it was made from', () => {
-    expect(useScratchpadStore.getState().create('xml', 'payloads').folderId).toBe('payloads');
+    expect(useScratchpadStore.getState().create('xml', 'payloads')!.folderId).toBe('payloads');
   });
 
   it('opening one twice brings back its tab rather than a second editor on the same text', () => {
@@ -224,7 +236,7 @@ describe('folders', () => {
   it('another folder can become the default', () => {
     useScratchpadStore.getState().setDefaultFolder('orders');
     expect(useScratchpadStore.getState().defaultFolderId).toBe('orders');
-    expect(useScratchpadStore.getState().create('json').folderId).toBe('orders');
+    expect(useScratchpadStore.getState().create('json')!.folderId).toBe('orders');
   });
 
   it('reveal unfolds every folder above a scratchpad', () => {

@@ -123,7 +123,8 @@ interface ScratchpadState {
   load: () => void;
   hydrate: (data: { folders?: ScratchpadFolder[]; files?: Scratchpad[]; defaultFolderId?: string }) => void;
 
-  create: (type: ScratchpadType, folderId?: string) => Scratchpad;
+  /** Undefined when the list is not read yet: the scratchpad is made once it is, and opened then. */
+  create: (type: ScratchpadType, folderId?: string) => Scratchpad | undefined;
   open: (id: string) => void;
   setContent: (id: string, content: string) => void;
   rename: (id: string, raw: string) => void;
@@ -236,6 +237,21 @@ export const useScratchpadStore = create<ScratchpadState>((set, get) => {
 
     create: (type, folderId) => {
       const s = get();
+      /*
+        Not read from the host yet: wait for it. Made before, a scratchpad saw
+        no files and no default folder, so every one made that way was
+        "scratchpad1" in no folder — from the tab bar, the palette or the
+        new-tab key before Scratchpads had ever been opened.
+      */
+      if (!s.loaded) {
+        s.load();
+        const unsub = useScratchpadStore.subscribe(next => {
+          if (!next.loaded) return;
+          unsub();
+          get().create(type, folderId);
+        });
+        return undefined;
+      }
       const target = folderId && s.folders.some(f => f.id === folderId) ? folderId : s.defaultFolderId;
       const now = new Date().toISOString();
       const pad: Scratchpad = {
