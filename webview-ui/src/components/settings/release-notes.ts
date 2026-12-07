@@ -49,6 +49,17 @@ export interface Release {
  */
 export const RELEASES: Release[] = [
   {
+    version: '3.4.14',
+    date: '2026-12-07',
+    headline: 'Lock any collection, environment, history entry, scratchpad, mock server or AI chat with a password of its own.',
+    lines: [
+      { kind: 'feature', area: 'Locks', text: 'Lock… in the right-click menu of collections, folders, environments, history, scratchpads, mock servers and AI chats: open here and on your machines, encrypted wherever Git Sync writes it, and opened by anyone else with the password.' },
+      { kind: 'feature', area: 'Locks', text: 'What arrives locked shows in its panel with Unlock…, and stays open after one password.' },
+      { kind: 'fix', area: 'Scratchpads', text: 'A scratchpad made before Scratchpads was first opened is no longer always scratchpad1 in no folder.' },
+      { kind: 'fix', area: 'Settings', text: 'Developer Tools has the same 24px margins as every other page.' },
+    ],
+  },
+  {
     version: '3.4.13',
     date: '2026-12-07',
     headline: 'Every Settings page lines up with Appearance.',

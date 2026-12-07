@@ -4,6 +4,34 @@ All notable changes to the Daakia API Client extension are documented here.
 
 ---
 
+## [3.4.14] — 2026-12-07
+
+Lock any collection, environment, history entry, scratchpad, mock server or AI
+chat with a password of its own.
+
+### Added
+
+- **Lock…** in the right-click menu of collections and folders, environments,
+  history entries and days, scratchpads and their folders, mock servers and AI
+  chats. A folder or a day is one lock. The item stays open on this machine
+  and opens on your other machines with your vault passphrase; wherever Git
+  Sync writes it, it is encrypted, and anybody else enters the password once.
+  Locked items show a lock beside their name; Change password… and Remove lock
+  sit under it.
+- **Locked lists:** what arrives locked shows in its panel with Unlock…. Once
+  opened it stays open on that machine and on later syncs. A machine that
+  cannot open an item writes it back unchanged, so it is never taken off the
+  remote.
+
+### Fixed
+
+- A scratchpad made from the tab bar, the command palette or the new-tab key
+  before Scratchpads had been opened was always "scratchpad1" in no folder. It
+  now waits for the list and takes the next number in the default folder.
+- Developer Tools in Settings has the same 24px margins as every other page.
+
+---
+
 ## [3.4.13] — 2026-12-07
 
 Every Settings page lines up with Appearance.
