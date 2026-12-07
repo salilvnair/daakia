@@ -7,7 +7,7 @@
  * needs to know a shortcut was rebound.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ButtonView, SelectInputView } from '@salilvnair/dui';
+import { ButtonView, SelectInputView, ToggleSwitchView } from '@salilvnair/dui';
 import { SCRATCHPAD_TYPES, SCRATCHPAD_TYPE_ORDER, type ScratchpadType } from '../../store/scratchpad-store';
 import { useAppSettingsStore } from '../../store/app-settings-store';
 import {
@@ -18,6 +18,52 @@ import {
 import { SHORTCUT_CATALOG, CATEGORY_ORDER, NATIVE_EDITING_SHORTCUTS } from '../../services/keyboard/shortcut-catalog';
 import { SearchInput } from '../shared';
 import { KeyboardIcon, RefreshIcon, TrashIcon, WarningTriangleIcon } from '../../icons';
+import { PRESENT_DEFAULT } from '../../store/focus-store';
+
+/** The sizes offered here; the pill and Alt+= / Alt+- step by 10 between them. */
+const PRESENT_CHOICES = [115, 135, 155, 175];
+
+/** Under the View shortcuts: how the two modes behave. */
+function ViewModeSettings() {
+  const pct = useAppSettingsStore(s => s.settings.presentationZoom) ?? PRESENT_DEFAULT;
+  const hidesSidebar = useAppSettingsStore(s => !!s.settings.focusHidesSidebar);
+  const save = useAppSettingsStore(s => s.save);
+  return (
+    <div className="rounded-lg border mt-2 flex flex-col" style={{ borderColor: 'var(--color-surface-border)' }}>
+      <div className="flex items-center gap-3 px-3 py-2.5">
+        <div className="flex-1 min-w-0">
+          <p className="text-[12px] text-[var(--color-text-primary)]">Presentation text size</p>
+          <p className="text-[11px] text-[var(--color-text-muted)]">Everything in the request and response scales, not just the editor.</p>
+        </div>
+        <div role="radiogroup" aria-label="Presentation text size"
+             className="inline-flex rounded-md border overflow-hidden" style={{ borderColor: 'var(--color-surface-border)' }}>
+          {PRESENT_CHOICES.map((v, i) => (
+            <button key={v} type="button" role="radio" aria-checked={pct === v} onClick={() => save({ presentationZoom: v })}
+              className="px-2.5 h-[26px] text-[11.5px] font-mono cursor-pointer transition-colors"
+              style={{
+                borderLeft: i ? '1px solid var(--color-surface-border)' : undefined,
+                background: pct === v ? `color-mix(in srgb, ${ACCENT} 16%, transparent)` : 'transparent',
+                color: pct === v ? ACCENT : 'var(--color-text-secondary)',
+                fontWeight: pct === v ? 600 : 400,
+              }}>
+              {v}%
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="flex items-center gap-3 px-3 py-2.5" style={{ borderTop: '1px solid var(--color-surface-border)' }}>
+        <div className="flex-1 min-w-0">
+          <p className="text-[12px] text-[var(--color-text-primary)]">Focus also hides the sidebar</p>
+          <p className="text-[11px] text-[var(--color-text-muted)]">Off: collections, history and the env selector stay; only other tabs go.</p>
+        </div>
+        <ToggleSwitchView checked={hidesSidebar} onChange={v => save({ focusHidesSidebar: v })} accentColor={ACCENT} size="sm" />
+      </div>
+      <p className="px-3 py-2 text-[11px] text-[var(--color-text-muted)]" style={{ borderTop: '1px solid var(--color-surface-border)' }}>
+        While either mode is on, right-click anywhere for Exit. Tabs you open, duplicate or switch to while focused join the focus.
+      </p>
+    </div>
+  );
+}
 
 const ACCENT = 'var(--color-settings)';
 
@@ -250,6 +296,8 @@ export function KeymapSettings() {
                 );
               })}
             </div>
+
+            {category === 'View' && <ViewModeSettings />}
 
             {/* Conflict warning renders under the group being edited */}
             {capturingId && conflict && items.some(i => i.id === capturingId) && (

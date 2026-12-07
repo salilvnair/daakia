@@ -1055,6 +1055,49 @@ export function PanelMaximizeIcon(props: IconProps) {
   );
 }
 
+/** Focus mode: a sight on one thing. */
+export function FocusModeIcon(props: IconProps) {
+  return (
+    <svg {...withDefaults(props)}>
+      <circle cx="12" cy="12" r="7" />
+      <circle cx="12" cy="12" r="2.5" />
+      <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+    </svg>
+  );
+}
+
+/** Focus on a tab group: the sight over stacked tabs. */
+export function FocusGroupIcon(props: IconProps) {
+  return (
+    <svg {...withDefaults(props)}>
+      <rect x="3" y="7" width="14" height="13" rx="2" />
+      <path d="M7 4h12a2 2 0 0 1 2 2v10" />
+      <circle cx="10" cy="13.5" r="2" />
+    </svg>
+  );
+}
+
+/** Presentation mode: a screen on a stand. */
+export function PresentationIcon(props: IconProps) {
+  return (
+    <svg {...withDefaults(props)}>
+      <path d="M3 4h18" />
+      <rect x="4" y="4" width="16" height="11" rx="1" />
+      <path d="M12 15v3M8 21l4-3 4 3" />
+    </svg>
+  );
+}
+
+/** Leave a mode: an arrow out of a frame. */
+export function ExitModeIcon(props: IconProps) {
+  return (
+    <svg {...withDefaults(props)}>
+      <path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4" />
+      <path d="M10 8l-4 4 4 4M6 12h10" />
+    </svg>
+  );
+}
+
 export function DiagonalLinesPattern({ patternId, stroke = 'var(--color-mock-server-muted)' }: { patternId: string; stroke?: string }) {
   return (
     <svg className="absolute inset-0 w-full h-full rounded-lg opacity-[0.08]" xmlns="http://www.w3.org/2000/svg">

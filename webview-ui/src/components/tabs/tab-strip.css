@@ -260,3 +260,55 @@
   .dk-alltabs, .dk-tabcard, .dk-tgpanel { animation: none; }
   .dk-tgchip, .dk-tgpanel__swatch { transition: none; }
 }
+
+/* ── Focus: what is in front, how much is hidden, the way out ── */
+.dk-focusbar {
+  /* Gives way before the tabs do: the label truncates, the way out stays. */
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 8px 0 12px;
+  border-left: 1px solid var(--color-panel-border);
+  background: color-mix(in srgb, var(--color-primary) 9%, var(--color-panel));
+  color: var(--color-primary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.dk-focusbar > svg, .dk-focusbar__mode, .dk-focusbar__exit { flex: none; }
+.dk-focusbar__mode { font-weight: 600; }
+.dk-focusbar__what {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--color-text-primary);
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dk-focusbar__hidden { flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--color-text-muted); }
+/* While focused the strip holds one tab or a few: keep room for them. */
+.dk-focusing .dk-tabstrip { min-width: 130px; }
+.dk-focusbar__exit {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--color-primary) 35%, var(--color-panel-border));
+  background: transparent;
+  color: var(--color-text-primary);
+  font: inherit;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
+}
+.dk-focusbar__exit:hover { background: var(--color-surface-hover); border-color: var(--color-primary); }
+.dk-focusbar__exit:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
+.dk-focusbar__exit kbd {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 10.5px;
+  color: var(--color-text-muted);
+}

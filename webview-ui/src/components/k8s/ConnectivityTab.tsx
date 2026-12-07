@@ -45,16 +45,16 @@ type Look = { label: string; note: string; color: string; Icon: typeof GlobeIcon
 
 /** One colour and one picture per protocol: the picker, the target badges and the result share them. */
 const LOOK: Record<string, Look> = {
-  http: { label: 'HTTP(S)', note: 'any method', color: '#0ea5e9', Icon: GlobeIcon },
-  tcp: { label: 'TCP port', note: 'any port', color: '#14b8a6', Icon: PlugIcon },
-  dns: { label: 'DNS', note: 'name only', color: '#6366f1', Icon: SignpostIcon },
-  postgres: { label: 'PostgreSQL', note: '5432', color: '#3b82f6', Icon: DatabaseIcon },
-  mysql: { label: 'MySQL', note: '3306', color: '#f59e0b', Icon: DatabaseIcon },
-  mssql: { label: 'SQL Server', note: '1433', color: '#d946ef', Icon: DatabaseIcon },
-  mongodb: { label: 'MongoDB', note: '27017', color: '#22c55e', Icon: LeafIcon },
-  redis: { label: 'Redis', note: '6379', color: '#ef4444', Icon: CacheBoltIcon },
-  kafka: { label: 'Kafka', note: '9092', color: '#a78bfa', Icon: StreamIcon },
-  amqp: { label: 'RabbitMQ', note: '5672', color: '#f97316', Icon: BrokerIcon },
+  http: { label: 'HTTP(S)', note: 'any method', color: 'var(--color-method-head)', Icon: GlobeIcon },
+  tcp: { label: 'TCP port', note: 'any port', color: 'var(--color-protocol-grpc)', Icon: PlugIcon },
+  dns: { label: 'DNS', note: 'name only', color: 'var(--color-primary)', Icon: SignpostIcon },
+  postgres: { label: 'PostgreSQL', note: '5432', color: 'var(--color-method-put)', Icon: DatabaseIcon },
+  mysql: { label: 'MySQL', note: '3306', color: 'var(--color-method-post)', Icon: DatabaseIcon },
+  mssql: { label: 'SQL Server', note: '1433', color: 'var(--color-method-options)', Icon: DatabaseIcon },
+  mongodb: { label: 'MongoDB', note: '27017', color: 'var(--color-method-get)', Icon: LeafIcon },
+  redis: { label: 'Redis', note: '6379', color: 'var(--color-method-delete)', Icon: CacheBoltIcon },
+  kafka: { label: 'Kafka', note: '9092', color: 'var(--color-method-patch)', Icon: StreamIcon },
+  amqp: { label: 'RabbitMQ', note: '5672', color: 'var(--color-dkgh)', Icon: BrokerIcon },
 };
 
 const GROUPS: { title: string; picks: Pick[] }[] = [

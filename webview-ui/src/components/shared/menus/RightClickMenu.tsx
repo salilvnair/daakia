@@ -18,8 +18,34 @@ import { podLogLinkForOs } from '../../k8s/pod-link';
 import { getMonacoEditorInstance } from '../../../services/editor/monaco-instance';
 import { jsonPathLevels, xPathLevels } from '@salilvnair/dui';
 import { readClipboard } from '../../../services/compare/read-clipboard';
+import { useFocusStore, modeKeys } from '../../../store/focus-store';
+import { ExitModeIcon } from '../../../icons';
 
-type MenuContext = 'monaco' | 'input' | 'selection';
+/*
+  While focus or presentation is on, the way out leads every menu here — and on
+  a surface with nothing else to offer, it is the menu. Built when the menu
+  opens, so the keys shown are the ones bound now.
+*/
+function modeItems(): ContextMenuItem[] {
+  const mode = useFocusStore.getState().mode;
+  if (mode === 'normal') return [];
+  const items: ContextMenuItem[] = [{
+    id: 'mode:exit',
+    label: mode === 'presentation' ? 'Exit presentation mode' : 'Exit focus mode',
+    shortcut: modeKeys('view.exit-mode'),
+    icon: <ExitModeIcon size={13} />,
+    iconColor: 'var(--color-primary)',
+  }];
+  if (mode === 'presentation') {
+    items.push(
+      { id: 'mode:larger', label: 'Larger text', shortcut: modeKeys('view.present-larger') },
+      { id: 'mode:smaller', label: 'Smaller text', shortcut: modeKeys('view.present-smaller') },
+    );
+  }
+  return items;
+}
+
+type MenuContext = 'monaco' | 'input' | 'selection' | 'mode';
 
 interface MenuState {
   x: number;
@@ -852,8 +878,12 @@ export function RightClickMenu() {
         through untouched.
       */
       const opted = !!target.closest('[data-selection-actions]');
-      if (!selected && !opted) return;
-      context = 'selection';
+      if (!selected && !opted) {
+        if (useFocusStore.getState().mode === 'normal') return;
+        context = 'mode';
+      } else {
+        context = 'selection';
+      }
     }
 
     /* Our menu is going to appear: nothing else gets this right-click. */
@@ -888,6 +918,10 @@ export function RightClickMenu() {
     // argument is why Search Here and Search Everywhere did nothing.
     const action = subId ?? id;
     setMenu(null);
+
+    if (action === 'mode:exit') { useFocusStore.getState().exit(); return; }
+    if (action === 'mode:larger') { useFocusStore.getState().zoomBy(1); return; }
+    if (action === 'mode:smaller') { useFocusStore.getState().zoomBy(-1); return; }
 
     if (action === 'dk8s:copyLineLink') {
       const link = logLineLink(target);
@@ -1064,9 +1098,14 @@ export function RightClickMenu() {
       ]
     : [];
 
-  const items = menu.context === 'input'
-    ? [...INPUT_ITEMS, ...compareItems]
+  const inMode = modeItems();
+  const lead: ContextMenuItem[] = inMode.length ? [...inMode, { id: 'mode-sep', label: '', separator: true }] : [];
+  const items = menu.context === 'mode'
+    ? inMode
+    : menu.context === 'input'
+    ? [...lead, ...INPUT_ITEMS, ...compareItems]
     : [
+        ...lead,
         ...linkItems,
         ...SELECTION_ITEMS,
         ...(wantsAi ? aiItems(lineCount, hasSelection) : []),

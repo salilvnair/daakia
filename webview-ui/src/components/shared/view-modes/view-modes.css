@@ -1,0 +1,57 @@
+/* Presentation mode's pill. Every colour is a theme token. */
+.dk-present-pill {
+  position: fixed;
+  top: 10px;
+  right: 14px;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 4px 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--color-surface-border);
+  background: color-mix(in srgb, var(--color-surface) 92%, transparent);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.28);
+  color: var(--color-text-primary);
+  font-size: 12px;
+  opacity: 0.35;
+  transition: opacity 0.18s;
+}
+.dk-present-pill:hover, .dk-present-pill:focus-within { opacity: 1; }
+.dk-present-pill__icon { color: var(--color-info); margin-right: 4px; }
+.dk-present-pill__pct {
+  min-width: 42px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.dk-present-pill__step, .dk-present-pill__exit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+.dk-present-pill__step { width: 26px; }
+.dk-present-pill__step:disabled { opacity: 0.35; cursor: default; }
+.dk-present-pill__exit {
+  gap: 7px;
+  padding: 0 12px;
+  margin-left: 4px;
+  background: color-mix(in srgb, var(--color-info) 16%, transparent);
+}
+.dk-present-pill__step:hover:not(:disabled) { background: var(--color-surface-hover); }
+.dk-present-pill__exit:hover { background: color-mix(in srgb, var(--color-info) 26%, transparent); }
+.dk-present-pill button:focus-visible { outline: 2px solid var(--color-info); outline-offset: 1px; }
+.dk-present-pill kbd {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 10.5px;
+  color: var(--color-text-muted);
+}
+@media (prefers-reduced-motion: reduce) { .dk-present-pill { transition: none; } }

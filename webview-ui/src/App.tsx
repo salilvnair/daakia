@@ -94,6 +94,9 @@ import { DaakiaViewPage } from './pages/wiki/daakia-view/DaakiaViewPage';
 import { ResponseDiffModal } from './components/power/ResponseDiffModal';
 import { ScanModal } from './components/rest/scan/ScanModal';
 import { useCompareStore } from './store/compare-store';
+import { useAppSettingsStore } from './store/app-settings-store';
+import { useFocusStore, isFocusing, inFocus, MODE_KEYS, PRESENT_DEFAULT } from './store/focus-store';
+import { PresentationPill } from './components/shared/view-modes/PresentationPill';
 
 type FocusedPanel = 'request' | 'response' | null;
 
@@ -287,6 +290,12 @@ export default function App() {
       && useTabsStore.getState().updateTab(activeTab.id, { bodyRaw }),
   }));
   const standaloneActive = !!activeTab?.type && STANDALONE_TABS.includes(activeTab.type);
+  /* Presentation hides all the chrome; focus hides the sidebar only when asked to. */
+  const viewMode = useFocusStore(s => s.mode);
+  const presenting = viewMode === 'presentation';
+  const presentPct = useAppSettingsStore(s => s.settings.presentationZoom) ?? PRESENT_DEFAULT;
+  const focusHidesSidebar = useAppSettingsStore(s => s.settings.focusHidesSidebar);
+  const hideSidebar = presenting || (isFocusing(viewMode) && !!focusHidesSidebar);
   /* Each can be taken off the rail — see Settings → DK8S / DKGH → General. */
   const [showDk8s] = useShowOnToolbar('dk8s');
   const [showDkgh] = useShowOnToolbar('dkgh');
@@ -346,6 +355,49 @@ export default function App() {
       : map[tabProtocol] || map.rest;
     document.documentElement.style.setProperty('--color-accent', accent);
   }, [activeProtocol, activeTab?.type, activeTab?.protocol]);
+
+  // Focus and presentation — see store/focus-store.
+  useKeyboardShortcut('view.focus-tab', MODE_KEYS['view.focus-tab'], (e) => {
+    e.preventDefault();
+    const f = useFocusStore.getState();
+    const id = useTabsStore.getState().activeTabId;
+    if (f.mode === 'focus-tab' && f.tabId === id) f.exit();
+    else if (id) f.focusTab(id);
+  }, 'Focus on this tab');
+  useKeyboardShortcut('view.focus-group', MODE_KEYS['view.focus-group'], (e) => {
+    e.preventDefault();
+    const f = useFocusStore.getState();
+    const st = useTabsStore.getState();
+    const gid = st.tabs.find(t => t.id === st.activeTabId)?.groupId;
+    if (!gid) {
+      useToastStore.getState().addToast({ type: 'info', message: 'This tab is not in a group. Right-click it to add it to one.' });
+      return;
+    }
+    if (f.mode === 'focus-group' && f.groupId === gid) f.exit();
+    else f.focusGroup(gid);
+  }, 'Focus on this tab group');
+  useKeyboardShortcut('view.presentation', MODE_KEYS['view.presentation'], (e) => {
+    e.preventDefault();
+    const f = useFocusStore.getState();
+    if (f.mode === 'presentation') f.exit(); else f.present();
+  }, 'Presentation mode');
+  useKeyboardShortcut('view.exit-mode', MODE_KEYS['view.exit-mode'], (e) => {
+    if (useFocusStore.getState().mode === 'normal' || e.defaultPrevented) return;
+    /* Escape belongs to whatever is open first: a dialog, a menu, a popover. */
+    if (document.querySelector('[role="dialog"], [role="menu"], [role="listbox"], [data-dk-modal]')) return;
+    e.preventDefault();
+    useFocusStore.getState().exit();
+  }, 'Exit focus or presentation');
+  useKeyboardShortcut('view.present-larger', MODE_KEYS['view.present-larger'], (e) => {
+    if (useFocusStore.getState().mode !== 'presentation') return;
+    e.preventDefault();
+    useFocusStore.getState().zoomBy(1);
+  }, 'Presentation: larger text');
+  useKeyboardShortcut('view.present-smaller', MODE_KEYS['view.present-smaller'], (e) => {
+    if (useFocusStore.getState().mode !== 'presentation') return;
+    e.preventDefault();
+    useFocusStore.getState().zoomBy(-1);
+  }, 'Presentation: smaller text');
 
   // Keyboard shortcuts
   useKeyboardShortcut('app.toggle-sidebar', { key: 'b', altKey: true }, (e) => {
@@ -476,7 +528,10 @@ export default function App() {
   }, 'Duplicate tab');
 
   const stepTab = (by: number) => {
-    const { tabs: t, activeTabId: id, setActiveTab } = useTabsStore.getState();
+    const { tabs: every, activeTabId: id, setActiveTab } = useTabsStore.getState();
+    /* While focused, next and previous stay among the tabs the strip shows. */
+    const f = useFocusStore.getState();
+    const t = isFocusing(f.mode) ? every.filter(x => inFocus(x, f)) : every;
     if (t.length < 2) return;
     const at = t.findIndex(x => x.id === id);
     setActiveTab(t[(at + by + t.length) % t.length].id);
@@ -504,6 +559,11 @@ export default function App() {
 
   useKeyboardShortcut('app.close-other-tabs', { key: 'w', altKey: true, shiftKey: true }, (e) => {
     e.preventDefault();
+    /* It would close the tabs focus is hiding, unseen. */
+    if (isFocusing(useFocusStore.getState().mode)) {
+      useToastStore.getState().addToast({ type: 'info', message: 'Close other tabs is off while focused, so hidden tabs are not closed. Exit focus first.' });
+      return;
+    }
     const { activeTabId: id, closeOtherTabs } = useTabsStore.getState();
     if (id) closeOtherTabs(id);
   }, 'Close other tabs');
@@ -824,7 +884,8 @@ export default function App() {
           must not keep showing REST as selected underneath it. */}
       {/* Left protocol icon rail */}
       {/* data-dk-zoom: Settings → Appearance scales each region on its own (index.css). */}
-      <div data-dk-zoom="rail" className="flex flex-col items-center w-12 bg-[var(--color-panel)] border-r border-[var(--color-surface-border)] py-2 gap-1 flex-shrink-0">
+      <div data-dk-zoom="rail" className="flex flex-col items-center w-12 bg-[var(--color-panel)] border-r border-[var(--color-surface-border)] py-2 gap-1 flex-shrink-0"
+           style={presenting ? { display: 'none' } : undefined}>
         {/* Workspace sits above the protocols, behind a rule, because it is not
             one of them — it is the box they all work inside. */}
         <ProtocolIcon
@@ -1033,13 +1094,18 @@ export default function App() {
         <SqliteBanner sqliteOk={sqliteStatus.ok} error={sqliteStatus.error} />
 
         {/* Tab bar */}
-        <div data-dk-zoom="tabs" className="flex-shrink-0 min-w-0">
+        <div data-dk-zoom="tabs" className="flex-shrink-0 min-w-0" style={presenting ? { display: 'none' } : undefined}>
           <TabBar requestAccentColor={protocolAccent} onEnvironmentsClick={() => setSidebarSection('environments')} />
         </div>
 
         {/* Everything under the tab bar is one region for Settings → Appearance,
             so the main area can be sized apart from the chrome around it. */}
-        <div data-dk-zoom="content" className="flex flex-col flex-1 min-h-0 min-w-0 overflow-hidden">
+        <div data-dk-zoom="content" className="flex flex-col flex-1 min-h-0 min-w-0 overflow-hidden"
+             style={presenting ? {
+               zoom: `calc(var(--dk-zoom-content, 1) * ${presentPct / 100})`,
+               /* A margin around the work, and room at the top for the pill. */
+               padding: '40px 24px 16px',
+             } : undefined}>
 
         {/* DaakiaAiPanel — always mounted when a daakia-ai tab exists so ConvEngineChat
             never loses its internal state across tab switches. Hidden via display:none when
@@ -1234,12 +1300,14 @@ export default function App() {
         ) : null}
         </div>
 
-        {/* DevTools bottom panel */}
-        <DevToolsPanel />
+        {/* DevTools bottom panel — kept mounted through presentation, only hidden. */}
+        <div style={{ display: presenting ? 'none' : 'contents' }}>
+          <DevToolsPanel />
+        </div>
         </div>
 
         {/* Sidebar splitter — only for protocol tabs that have an expandable panel */}
-        {!(activeTab?.type === 'mock-server' || activeTab?.type === 'dk8s' || activeTab?.type === 'dk8s-results' || activeTab?.type === 'dk8s-logfile' || activeTab?.type === 'dk8s-payload' || activeTab?.type === 'dk8s-window' || activeTab?.type === 'state-machine' || activeTab?.type === 'settings') && (
+        {!hideSidebar && !(activeTab?.type === 'mock-server' || activeTab?.type === 'dk8s' || activeTab?.type === 'dk8s-results' || activeTab?.type === 'dk8s-logfile' || activeTab?.type === 'dk8s-payload' || activeTab?.type === 'dk8s-window' || activeTab?.type === 'state-machine' || activeTab?.type === 'settings') && (
           <div
             className="w-[6px] flex-shrink-0 cursor-col-resize relative select-none group"
             onPointerDown={handleSidebarPointerDown}
@@ -1269,7 +1337,9 @@ export default function App() {
         )}
 
         {/* Right sidebar — always visible; icon rail only for mock-server/SM/settings */}
-        <AppSidebar activeSection={sidebarSection} onSectionChange={setSidebarSection} onOpenChange={setSidebarOpen} sidebarOpen={sidebarOpen} sidebarWidth={effectiveSidebarWidth} sidebarDragging={sidebarDragging} />
+        <div style={{ display: hideSidebar ? 'none' : 'contents' }}>
+          <AppSidebar activeSection={sidebarSection} onSectionChange={setSidebarSection} onOpenChange={setSidebarOpen} sidebarOpen={sidebarOpen} sidebarWidth={effectiveSidebarWidth} sidebarDragging={sidebarDragging} />
+        </div>
 
       </div>
 
@@ -1281,6 +1351,7 @@ export default function App() {
         onClose={() => useModalStore.getState().closeSearchCollections()}
       />
 
+      {presenting && <PresentationPill />}
       <ToastContainer />
       {/*
         The code scan, mounted here rather than inside the Collections panel.

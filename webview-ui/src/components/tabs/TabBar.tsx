@@ -14,7 +14,8 @@ import { selectedEnvId } from './env-selector';
 import { getProtocolAccent } from '../../colors';
 import { COLLECTION_PROTOCOL_LABELS } from '../../services/collections';
 import { MethodBadge, ConfirmDialog, ContextMenu, type ContextMenuItem, type ContextMenuSubItem } from '../shared';
-import { SettingsIcon, ServerIcon, LayersIcon, RenameIcon, CopyIcon, CloseCircleIcon, CloseSquareIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, PlusIcon, ArrowToRightIcon, ArrowToLeftIcon, CloseAllIcon, SaveCheckIcon, DaakiaMarkIcon, FilterIcon, BookOpenIcon, Dk8sIcon, SearchIcon, IssueOpenedIcon, StethoscopeIcon, LayoutGridIcon, PinIcon, UnpinIcon, ClockIcon, ScratchpadIcon, ChevronDownIcon, PlusSquareIcon, RefreshIcon } from '../../icons';
+import { SettingsIcon, ServerIcon, LayersIcon, RenameIcon, CopyIcon, CloseCircleIcon, CloseSquareIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, PlusIcon, ArrowToRightIcon, ArrowToLeftIcon, CloseAllIcon, SaveCheckIcon, DaakiaMarkIcon, FilterIcon, BookOpenIcon, Dk8sIcon, SearchIcon, IssueOpenedIcon, StethoscopeIcon, LayoutGridIcon, PinIcon, UnpinIcon, ClockIcon, ScratchpadIcon, ChevronDownIcon, PlusSquareIcon, RefreshIcon, FocusModeIcon, FocusGroupIcon, PresentationIcon, ExitModeIcon } from '../../icons';
+import { useFocusStore, inFocus, isFocusing, modeKeys } from '../../store/focus-store';
 import { IconButtonView, StateMachineIcon, SelectInputView, type SelectOption } from '@salilvnair/dui';
 import { logUiEvent } from '../../store/ui-audit-store';
 import { useScratchpadStore, SCRATCHPAD_TYPES, SCRATCHPAD_TYPE_ORDER, type ScratchpadType } from '../../store/scratchpad-store';
@@ -121,9 +122,15 @@ export function TabBar({ requestAccentColor, onEnvironmentsClick }: TabBarProps)
   const [tabProtocolFilter, setTabProtocolFilter] = useState<Set<Protocol>>(new Set());
 
   // Visible tabs: always show non-request tabs (settings, mock-server, daakia-ai)
-  const tabs = tabProtocolFilter.size === 0
+  const byProtocol = tabProtocolFilter.size === 0
     ? allTabs
     : allTabs.filter(t => t.type !== 'request' || tabProtocolFilter.has(t.protocol));
+
+  /* Focus mode: only the focused tab or group, and what joined it. See store/focus-store. */
+  const focus = useFocusStore();
+  const focusing = isFocusing(focus.mode);
+  const tabs = focusing ? byProtocol.filter(t => inFocus(t, focus)) : byProtocol;
+  const hiddenByFocus = focusing ? allTabs.filter(t => !inFocus(t, focus)).length : 0;
 
   const [confirmCloseId, setConfirmCloseId] = useState<string | null>(null);
   const [confirmCloseOthersId, setConfirmCloseOthersId] = useState<string | null>(null);
@@ -313,10 +320,25 @@ export function TabBar({ requestAccentColor, onEnvironmentsClick }: TabBarProps)
     const uniqueProtocols = [...new Set(presentProtocols)];
 
     const items: ContextMenuItem[] = [];
+    if (focusing) {
+      items.push({ id: 'exit-mode', label: 'Exit focus mode', shortcut: modeKeys('view.exit-mode'), icon: <ExitModeIcon size={13} />, iconColor: 'var(--color-primary)' });
+      items.push({ id: 'sep-exit', label: '', separator: true });
+    }
     if (isRequest || isScratch) items.push({ id: 'rename', label: 'Rename', shortcut: 'R', icon: <RenameIcon size={13} />, iconColor: 'var(--color-ctx-rename)' });
     if (!isSingleton) items.push({ id: 'duplicate', label: 'Duplicate', shortcut: 'D', icon: <CopyIcon size={13} />, iconColor: 'var(--color-ctx-duplicate)' });
  if (isRequest || isScratch) items.push({ id: isPinned ? 'unpin': 'pin', label: isPinned ? 'Unpin': 'Pin', shortcut: isPinned ? 'U': 'P', icon: isPinned ? <UnpinIcon size={13} /> : <PinIcon size={13} />, iconColor: 'var(--color-ctx-pin)'});
     if (isScratch) items.push({ id: 'reveal', label: 'Reveal in Scratchpads', icon: <ScratchpadIcon size={13} />, iconColor: 'var(--color-scratchpad)' });
+
+    /* Focus and presentation. See store/focus-store. */
+    items.push({ id: 'sep-focus', label: '', separator: true });
+    if (tab && !(focus.mode === 'focus-tab' && focus.tabId === tab.id)) {
+      items.push({ id: 'focus-tab', label: 'Focus on this tab', shortcut: modeKeys('view.focus-tab'), icon: <FocusModeIcon size={13} />, iconColor: 'var(--color-primary)' });
+    }
+    const tabGroup = tab?.groupId ? tabGroups.find(g => g.id === tab.groupId) : undefined;
+    if (tabGroup && !(focus.mode === 'focus-group' && focus.groupId === tabGroup.id)) {
+      items.push({ id: 'focus-group', label: `Focus on group "${tabGroup.name || 'Unnamed'}"`, shortcut: modeKeys('view.focus-group'), icon: <FocusGroupIcon size={13} />, iconColor: tabGroup.color });
+    }
+    items.push({ id: 'presentation', label: 'Presentation mode', shortcut: modeKeys('view.presentation'), icon: <PresentationIcon size={13} />, iconColor: 'var(--color-info)' });
 
     /* Tab groups, as in Chrome: into a new one, into one there is, or out. */
     items.push({ id: 'sep-group', label: '', separator: true });
@@ -342,7 +364,12 @@ export function TabBar({ requestAccentColor, onEnvironmentsClick }: TabBarProps)
     if (tabGroups.length) items.push({ id: 'ungroup-all', label: 'Ungroup all', icon: <LayersIcon size={13} />, iconColor: 'var(--color-text-muted)' });
     if (closedTabs.length) items.push({ id: 'reopen', label: 'Reopen closed tab', icon: <RefreshIcon size={13} />, iconColor: 'var(--color-success)' });
 
-    if (hasRequestTabs && uniqueProtocols.length >= 1) {
+    /*
+      While focused, the bulk closes are left out: they work on every tab, and
+      closing tabs somebody cannot see, in a mode they entered to put them out
+      of the way, is not what "Close Others" should mean.
+    */
+    if (hasRequestTabs && uniqueProtocols.length >= 1 && !focusing) {
       items.push({ id: 'sep-filter', label: '', separator: true });
       items.push({
         id: 'filter',
@@ -371,14 +398,14 @@ export function TabBar({ requestAccentColor, onEnvironmentsClick }: TabBarProps)
 
     items.push({ id: 'sep1', label: '', separator: true });
     if (!isPinned) items.push({ id: 'close', label: 'Close', shortcut: 'W', icon: <CloseCircleIcon size={13} />, iconColor: 'var(--color-ctx-close)' });
-    if (hasMultipleTabs) items.push({ id: 'close-others', label: 'Close Others', shortcut: 'O', icon: <CloseSquareIcon size={13} />, iconColor: 'var(--color-ctx-close-batch)' });
-    if (hasTabsToRight) items.push({ id: 'close-right', label: 'Close to the Right', icon: <ArrowToRightIcon size={13} />, iconColor: 'var(--color-ctx-close-batch)' });
-    if (hasTabsToLeft) items.push({ id: 'close-left', label: 'Close to the Left', icon: <ArrowToLeftIcon size={13} />, iconColor: 'var(--color-ctx-close-batch)' });
-    if (hasDirtyTabs) items.push({ id: 'close-saved', label: 'Close Saved', shortcut: 'S', icon: <SaveCheckIcon size={13} />, iconColor: 'var(--color-ctx-close-saved)' });
-    if (hasMultipleTabs) items.push({ id: 'close-all', label: 'Close All', shortcut: 'A', icon: <CloseAllIcon size={13} />, iconColor: 'var(--color-ctx-close-all)', danger: true });
+    if (hasMultipleTabs && !focusing) items.push({ id: 'close-others', label: 'Close Others', shortcut: 'O', icon: <CloseSquareIcon size={13} />, iconColor: 'var(--color-ctx-close-batch)' });
+    if (!focusing && hasTabsToRight) items.push({ id: 'close-right', label: 'Close to the Right', icon: <ArrowToRightIcon size={13} />, iconColor: 'var(--color-ctx-close-batch)' });
+    if (!focusing && hasTabsToLeft) items.push({ id: 'close-left', label: 'Close to the Left', icon: <ArrowToLeftIcon size={13} />, iconColor: 'var(--color-ctx-close-batch)' });
+    if (!focusing && hasDirtyTabs) items.push({ id: 'close-saved', label: 'Close Saved', shortcut: 'S', icon: <SaveCheckIcon size={13} />, iconColor: 'var(--color-ctx-close-saved)' });
+    if (!focusing && hasMultipleTabs) items.push({ id: 'close-all', label: 'Close All', shortcut: 'A', icon: <CloseAllIcon size={13} />, iconColor: 'var(--color-ctx-close-all)', danger: true });
     return items;
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [contextMenu?.tabId, contextMenu, tabProtocolFilter, tabs, allTabs, tabGroups, closedTabs]);
+  }, [contextMenu?.tabId, contextMenu, tabProtocolFilter, tabs, allTabs, tabGroups, closedTabs, focus.mode, focus.tabId, focus.groupId]);
 
   // Context menu actions
   const handleContextMenu = (e: React.MouseEvent, tabId: string) => {
@@ -394,6 +421,15 @@ export function TabBar({ requestAccentColor, onEnvironmentsClick }: TabBarProps)
 
     switch (actionId) {
       case 'rename': startRename(tabId); setContextMenu(null); break;
+      case 'exit-mode': useFocusStore.getState().exit(); setContextMenu(null); break;
+      case 'focus-tab': useFocusStore.getState().focusTab(tabId); setContextMenu(null); break;
+      case 'focus-group': {
+        const gid = tabs.find(t => t.id === tabId)?.groupId;
+        if (gid) useFocusStore.getState().focusGroup(gid);
+        setContextMenu(null);
+        break;
+      }
+      case 'presentation': setActiveTab(tabId); useFocusStore.getState().present(); setContextMenu(null); break;
       case 'duplicate': {
         const scratchId = tabs.find(t => t.id === tabId)?.scratchpadId;
         /* A copy of a scratchpad is a new scratchpad, not a second tab on the same text. */
@@ -783,7 +819,7 @@ export function TabBar({ requestAccentColor, onEnvironmentsClick }: TabBarProps)
       onClearOne={p => setTabProtocolFilter(prev => { const next = new Set(prev); next.delete(p); return next; })}
     />
 
-    <div className="flex items-center h-[38px] flex-shrink-0 bg-[var(--color-panel)] border-b border-[var(--color-panel-border)]">
+    <div className={`flex items-center h-[38px] flex-shrink-0 bg-[var(--color-panel)] border-b border-[var(--color-panel-border)]${focusing ? ' dk-focusing' : ''}`}>
       {/* Pinned tabs, as their icon only, ahead of everything and never scrolled away. */}
       {tabs.filter(t => t.pinned).map(t => renderTab(t))}
 
@@ -921,6 +957,27 @@ export function TabBar({ requestAccentColor, onEnvironmentsClick }: TabBarProps)
           )}
         </div>
       )}
+
+      {/* Focus: what is in front, how much is hidden, and the way out. */}
+      {focusing && (() => {
+        const focusLabel = focus.mode === 'focus-group'
+          ? `${tabGroups.find(g => g.id === focus.groupId)?.name || 'Unnamed'} group`
+          : (() => { const t = allTabs.find(x => x.id === focus.tabId); return t ? tabLabel(t) : 'This tab'; })();
+        return (
+        <div className="dk-focusbar" role="status">
+          {focus.mode === 'focus-group' ? <FocusGroupIcon size={14} /> : <FocusModeIcon size={14} />}
+          <span className="dk-focusbar__mode">Focus</span>
+          <span className="dk-focusbar__what" title={focusLabel}>{focusLabel}</span>
+          {hiddenByFocus > 0 && (
+            <span className="dk-focusbar__hidden">{hiddenByFocus} {hiddenByFocus === 1 ? 'tab' : 'tabs'} hidden</span>
+          )}
+          <button type="button" className="dk-focusbar__exit" onClick={() => useFocusStore.getState().exit()}
+                  title="Show every tab again">
+            Exit {modeKeys('view.exit-mode') && <kbd>{modeKeys('view.exit-mode')}</kbd>}
+          </button>
+        </div>
+        );
+      })()}
     </div>
 
     {/* Confirm close dirty tab */}
