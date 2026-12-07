@@ -4,6 +4,18 @@ All notable changes to the Daakia API Client extension are documented here.
 
 ---
 
+## [3.4.10] — 2026-12-06
+
+Every pod opens on its log.
+
+### Changed
+
+- **A pod always opens on Logs.** It used to open on whichever tab that pod
+  was last left on, remembered across reloads, so a pod once left on Terminal
+  opened in a shell days later. Back still returns to the tab you came from.
+
+---
+
 ## [3.4.9] — 2026-12-06
 
 A response viewer in the Connectivity tab you can make as tall as you need.

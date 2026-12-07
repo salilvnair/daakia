@@ -49,6 +49,14 @@ export interface Release {
  */
 export const RELEASES: Release[] = [
   {
+    version: '3.4.10',
+    date: '2026-12-06',
+    headline: 'Every pod opens on its log.',
+    lines: [
+      { kind: 'change', area: 'dk8s', text: 'A pod always opens on Logs, not on the tab it was last left on; Back still returns to the tab you came from.' },
+    ],
+  },
+  {
     version: '3.4.9',
     date: '2026-12-06',
     headline: 'A response viewer in the Connectivity tab you can make as tall as you need.',
