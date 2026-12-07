@@ -4,6 +4,19 @@ All notable changes to the Daakia API Client extension are documented here.
 
 ---
 
+## [3.4.9] — 2026-12-06
+
+A response viewer in the Connectivity tab you can make as tall as you need.
+
+### Changed
+
+- **The Connectivity response viewer can be resized.** Drag the dashed grip
+  on its bottom edge to make the Body, Source or Preview anywhere from 120 to
+  1,600 pixels tall. Source and Preview share the height, so switching
+  between them keeps it.
+
+---
+
 ## [3.4.8] — 2026-12-06
 
 Connectivity tests that run in pods without Python, or from your machine when

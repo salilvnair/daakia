@@ -49,6 +49,14 @@ export interface Release {
  */
 export const RELEASES: Release[] = [
   {
+    version: '3.4.9',
+    date: '2026-12-06',
+    headline: 'A response viewer in the Connectivity tab you can make as tall as you need.',
+    lines: [
+      { kind: 'change', area: 'dk8s', text: 'Drag the dashed grip under a Connectivity response to make it anywhere from 120 to 1,600 pixels tall; Source and Preview keep the same height.' },
+    ],
+  },
+  {
     version: '3.4.8',
     date: '2026-12-06',
     headline: 'Connectivity tests that run in pods without Python, or from your machine when the pod has nothing to run them with; a Connectivity tab you can read at a glance; and Back walks your tabs again.',
