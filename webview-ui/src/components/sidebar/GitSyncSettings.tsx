@@ -180,7 +180,7 @@ export function GitSyncSettings() {
   const syncing = busy !== null || !!status?.syncing;
 
   return (
-    <div className="p-6 flex flex-col gap-6">
+    <div className="p-[24px] flex flex-col gap-6">
       <div>
         <p className="text-[14px] font-semibold text-[var(--color-text-primary)]">Git Sync</p>
         <p className="text-[11px] text-[var(--color-text-muted)] mt-0.5">

@@ -220,7 +220,7 @@ export function Dk8sCommandAudit() {
   return (
     <div className="flex flex-col h-full min-h-0">
       {/* ── What this is ── */}
-      <div className="flex flex-col gap-1.5 px-5 pt-4 pb-3">
+      <div className="flex flex-col gap-1.5 px-[24px] pt-4 pb-3">
         <span className="text-[14px]" style={{ color: 'var(--color-text-primary)', fontWeight: 600 }}>
           Command Log
         </span>

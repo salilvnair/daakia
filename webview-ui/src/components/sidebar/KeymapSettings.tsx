@@ -181,7 +181,7 @@ export function KeymapSettings() {
 
   return (
     <div className="flex flex-col h-full">
-      <div className="px-6 pt-5">
+      <div className="px-[24px] pt-5">
         <p className="text-[14px] font-semibold text-[var(--color-text-primary)]">Keymap</p>
         <p className="text-[11px] text-[var(--color-text-muted)] mt-0.5">
           Every keyboard shortcut in Daakia. Click a shortcut, press the keys you want, and save —
@@ -213,7 +213,7 @@ export function KeymapSettings() {
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto [scrollbar-gutter:stable] px-6 py-4 flex flex-col gap-5">
+      <div className="flex-1 overflow-y-auto [scrollbar-gutter:stable] px-[24px] py-4 flex flex-col gap-5">
         {grouped.map(([category, items]) => (
           <div key={category}>
             <p className="text-[10px] font-bold uppercase tracking-widest mb-1.5" style={{ color: ACCENT }}>{category}</p>

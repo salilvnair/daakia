@@ -316,7 +316,7 @@ function GeneralSettings() {
       </div>
 
       {/* Content */}
-      <div className="flex-1 overflow-y-auto px-5 py-4">
+      <div className="flex-1 overflow-y-auto px-[24px] py-4">
         {subtab === 'general' ? <GeneralGeneralContent /> : subtab === 'encoding' ? <EncodingContent /> : <ProxyContent />}
       </div>
     </div>
@@ -662,13 +662,13 @@ function MockServerSettings() {
   return (
     <div className="flex flex-col h-full">
       <div className="border-b border-[var(--color-surface-border)] pt-3">
-        <div className="flex items-center gap-0 px-5">
+        <div className="flex items-center gap-0 px-[24px]">
           <span className="px-3 py-2 text-[12px] border-b-2 border-[var(--color-settings)] text-[var(--color-settings)] font-medium">
             Configuration
           </span>
         </div>
       </div>
-      <div className="flex-1 overflow-y-auto px-5 py-4">
+      <div className="flex-1 overflow-y-auto px-[24px] py-4">
         <div className="flex flex-col gap-6">
           {/* Port Range */}
           <div>
@@ -846,7 +846,7 @@ function PowerFeaturesPanel() {
   const tools = POWER_SUBTABS.filter(t => !t.flag || isEnabled(t.flag));
 
   return (
-    <div className="p-6 flex flex-col gap-3">
+    <div className="p-[24px] flex flex-col gap-3">
       <div>
         <p className="text-[14px] font-semibold text-[var(--color-text-primary)]">Power Features</p>
         <p className="text-[11px] text-[var(--color-text-muted)] mt-0.5">Advanced tools — click any card to open</p>
@@ -1019,7 +1019,7 @@ function ThemeSettings() {
   ];
 
   return (
-    <div className="p-6 flex flex-col gap-6">
+    <div className="p-[24px] flex flex-col gap-6">
       <div>
         <h3 className="text-[13px] font-semibold" style={{ color: 'var(--color-text-primary)' }}>Theme</h3>
         <p className="text-[11px] mt-1" style={{ color: 'var(--color-text-muted)' }}>Dark, light, or whatever the system is. Fonts and sizes are under Appearance.</p>

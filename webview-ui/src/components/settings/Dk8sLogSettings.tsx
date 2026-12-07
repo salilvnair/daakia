@@ -195,7 +195,7 @@ export function Dk8sLogSettings({ page = 'general' }: { page?: LogSettingsPage }
   }, [apply]);
 
   return (
-    <div className="flex flex-col gap-6 px-5 py-5">
+    <div className="flex flex-col gap-6 px-[24px] py-5">
       <div className="flex flex-col gap-1.5">
         <h2 className="text-[15px]" style={{ color: 'var(--color-text-primary)', fontWeight: 600 }}>
           {PAGE_HEAD[page].title}

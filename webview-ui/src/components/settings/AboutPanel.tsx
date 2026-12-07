@@ -86,7 +86,7 @@ export function AboutPanel() {
 
   return (
     <div className="flex-1 overflow-y-auto" style={{ scrollbarGutter: 'stable' }}>
-      <div className="flex flex-col gap-6 px-6 py-5" style={{ maxWidth: '100%' }}>
+      <div className="flex flex-col gap-6 px-[24px] py-5" style={{ maxWidth: '100%' }}>
 
         {/* ── What you are running ── */}
         <div className="flex items-start gap-4">

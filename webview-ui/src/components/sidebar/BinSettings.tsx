@@ -111,7 +111,7 @@ export function BinSettings() {
 
   return (
     <div className="flex flex-col h-full">
-      <div className="px-6 pt-5">
+      <div className="px-[24px] pt-5">
         <p className="text-[14px] font-semibold text-[var(--color-text-primary)]">Bin</p>
         <p className="text-[11px] text-[var(--color-text-muted)] mt-0.5">
           Deleted History, Collections, Mock Servers, and Environments land here for 30 days before being permanently removed — restore anytime before then.
@@ -129,7 +129,7 @@ export function BinSettings() {
         />
       </div>
 
-      <div className="flex-1 overflow-y-auto px-6 py-4">
+      <div className="flex-1 overflow-y-auto px-[24px] py-4">
         {visible.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center gap-2 text-center">
             <TrashIcon size={28} style={{ color: 'var(--color-text-muted)', opacity: 0.4 }} />
@@ -162,7 +162,7 @@ export function BinSettings() {
       </div>
 
       {visible.length > 0 && (
-        <div className="px-6 py-3 border-t border-[var(--color-surface-border)]">
+        <div className="px-[24px] py-3 border-t border-[var(--color-surface-border)]">
           <ButtonView size="sm" variant="secondary" accentColor="var(--color-error)" iconLeft={<TrashIcon size={13} />} onClick={() => setConfirmEmpty(true)}>
             Empty {tab === 'all' ? 'Bin' : TAB_META.find(t => t.id === tab)?.label}
           </ButtonView>

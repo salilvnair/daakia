@@ -90,7 +90,7 @@ export function Dk8sClusterSettings() {
     // checkbox; the format list has rules, previews and an editor beside each
     // other, and squeezing those into half a wide window wastes the half that
     // makes them readable.
-    <div className="flex flex-col gap-4 px-5 py-4">
+    <div className="flex flex-col gap-4 px-[24px] py-4">
       <div className="flex items-center gap-2">
         <Dk8sIcon size={16} color={ACCENT} />
         <span className="text-[14px]" style={{ color: 'var(--color-text-primary)', fontWeight: 600 }}>

@@ -68,7 +68,7 @@ export function PortForwardSettings() {
   const matching = contexts.map(c => c.name).filter(n => isProdContext(n, ['*prod*', ...p.prodPatterns]));
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-3 px-[24px] py-5">
       <SectionRule label="port forwarding" />
 
       <div className="flex items-start gap-3 px-4 py-3.5 rounded-lg" style={cardStyle}>
