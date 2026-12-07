@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState, useRef, useCallback } from 'react';
+import { useWorkspaceStore } from '../../../store/workspace-store';
+import { lockMenuItems, LockMark, LockedList } from '../../shared/locks/locks';
 import { postMsg } from '../../../vscode';
 import { useEnvStore, GLOBAL_ENV_ID } from '../../../store/env-store';
 import { useTabsStore } from '../../../store/tabs-store';
@@ -17,6 +19,7 @@ export function EnvironmentsPanel({ createSignal = 0 }: {
       instance, a broadcast reaches every mounted one. */
   createSignal?: number;
 } = {}) {
+  const activeWorkspaceId = useWorkspaceStore(s => s.activeId);
   const activeProtocol = useTabsStore(s => s.activeProtocol);
   const {
     environments,
@@ -214,10 +217,11 @@ export function EnvironmentsPanel({ createSignal = 0 }: {
       { id: 'edit',      label: 'Edit',           shortcut: 'E', icon: <RenameIcon size={14} style={{ color: 'var(--color-ctx-rename)' }} />,     onClick: () => { openEditModal(envId); setRowMenu(null); } },
       { id: 'duplicate', label: 'Duplicate',       shortcut: 'D', icon: <CopyIcon size={14} style={{ color: 'var(--color-ctx-duplicate)' }} />,  onClick: () => { duplicateEnv(envId); setRowMenu(null); } },
       { id: 'export',    label: 'Export as JSON',  shortcut: 'X', icon: <FolderExportIcon size={14} style={{ color: 'var(--color-warning)' }} />, onClick: () => { exportOne(envId); setRowMenu(null); } },
+      ...lockMenuItems('environment', [{ id: envId, label: environments.find(e => e.id === envId)?.name ?? 'Environment' }], environments.find(e => e.id === envId)?.name ?? 'Environment', () => setRowMenu(null), 14),
       { id: 'sep1', label: '', separator: true },
       { id: 'delete', label: 'Delete', danger: true, shortcut: '⌫', icon: <TrashIcon size={14} style={{ color: 'var(--color-error)' }} />, onClick: () => { handleDeleteEnv(envId); setRowMenu(null); } },
     ] as DuiContextMenuItem[];
-  }, [duplicateEnv, exportOne]);
+  }, [duplicateEnv, exportOne, environments]);
 
   return (
     <div className="flex flex-col h-full relative">
@@ -382,6 +386,7 @@ export function EnvironmentsPanel({ createSignal = 0 }: {
             />
           ))
         )}
+        <LockedList kinds={['environment']} workspaceId={activeWorkspaceId ?? undefined} />
       </div>
 
       {/* Row-level context menu */}
@@ -462,6 +467,7 @@ function EnvironmentRow({
         </div>
         <span className={`truncate flex-1 text-[13px] ${isGlobal ? 'text-[var(--color-text-primary)] font-medium' : active ? 'text-[var(--color-success)] font-medium' : 'text-[var(--color-text-secondary)]'}`}>
           {env.name}
+          {!isGlobal && <LockMark kind="environment" id={env.id} />}
         </span>
         <div className={`items-center gap-1 ${isGlobal || active ? 'flex' : 'invisible group-hover:visible flex'}`}>
           <IconButtonView

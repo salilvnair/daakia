@@ -9,6 +9,7 @@ import { installDaakiaBridges } from './ai/DaakiaVsCodeBridge';
 import { installKeyboardListener } from './services/keyboard';
 import { installPasteBridge } from './services/keyboard/paste-bridge';
 import { installSyncMirror } from './services/sync-mirror';
+import { LockDialogHost } from './components/shared/locks/locks';
 import { newTabLikeActive, newScratchpadOfChosenType } from './services/keyboard/new-tab-like-active';
 import { useScanStore } from './store/scan-store';
 import { installExportToasts } from './components/k8s/export-toasts';
@@ -1356,6 +1357,7 @@ export default function App() {
 
       {presenting && <PresentationPill />}
       <ToastContainer />
+      <LockDialogHost />
       {/*
         The code scan, mounted here rather than inside the Collections panel.
 

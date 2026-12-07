@@ -2,6 +2,7 @@
  * MainPanel — core panel shell + message router.
  * All domain logic is delegated to handler modules in ./handlers/.
  */
+import { handleLocksGet, handleLocksSet, handleLocksRemove, handleLocksUnlock } from './handlers/item-lock-handler';
 import { handleScanPickFolder, handleScanInspect, handleScanRun, handleScanEditorFolders } from './handlers/scan-handler';
 import * as vscode from 'vscode';
 import { historyCap } from '../../services/history-cap';
@@ -1933,6 +1934,18 @@ export class MainPanel {
         break;
       case 'gitSync:followKit':
         handleGitSyncFollowKit(msg as { ownerId?: string; on?: unknown }, this._post);
+        break;
+      case 'locks:get':
+        handleLocksGet(this._post);
+        break;
+      case 'locks:set':
+        handleLocksSet(msg as { kind?: unknown; items?: unknown; label?: unknown; password?: unknown }, this._post);
+        break;
+      case 'locks:remove':
+        handleLocksRemove(msg as { kind?: unknown; ids?: unknown }, this._post);
+        break;
+      case 'locks:unlock':
+        handleLocksUnlock(msg as { key?: unknown; password?: unknown }, this._post, () => this._broadcastSyncedData());
         break;
       case 'gitSync:copyTeamFolder':
         handleGitSyncCopyTeamFolder(msg as { ownerId?: string; folderId?: string }, this._post);

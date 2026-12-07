@@ -26,7 +26,7 @@ import {
   getHistory, insertHistoryIfNew, findAll, upsert,
   getAllEnvironments, upsertEnvironment, deleteEnvironment, getDb,
   getAllPrompts, upsertPrompt, getAiFeatures, setAiFeatures, getSetting, setSetting,
-  findById, remove, onDbWrite, insertTrashEntry,
+  findById, remove, onDbWrite, insertTrashEntry, upsertScratchpad, upsertAiConversation,
 } from '../storage/db';
 import {
   listWorkspaces, getWorkspace, ensureWorkspace, setWorkspaceShared, deleteWorkspace, withWorkspace,
@@ -40,6 +40,10 @@ import { pickDk8sPrefs, readTeamEntry, type TeamDk8sPrefs } from './dk8s-shared-
 import { exportExtras, importExtras, zeroExtras, lastHeldItems, asRestore, type ExtrasCounts, type SyncMirror, type HeldItem } from './sync-extras';
 import { groupOfPath, diffDocs, SYNC_GROUPS, GROUP_LABEL, type SyncGroup, type ItemDiff } from './sync-preview';
 import { syncCipher, type SyncCipher } from './vault';
+import {
+  seal, open as openLocked, peek as peekLocked, isStub, clearPending, clearPendingPrefix, pendingStubs, setLockOwner,
+  historyLockId, listPending, unlockWithPassword, type PendingLock,
+} from './item-locks';
 import {
   buildTeamScratchDoc, readTeamScratchDoc, copyState, copyTeamScratchFolder, topScratchFolders,
 } from './sync-team-share';
@@ -744,6 +748,74 @@ function mergeEnvironments(envs: SyncEnvironment[], idOf: (id: string) => string
   return count;
 }
 
+// ─── Locked collections and folders ──────────────────────────────────────────
+//
+// A locked collection or folder leaves as a sealed stub in place of itself
+// (item-locks.ts). One still locked on this machine is put back where it was,
+// or the export would take it off the remote.
+
+function findTreeNode(nodes: unknown[], id: string): CollectionTreeNode | undefined {
+  for (const n of nodes) {
+    if (isStub(n)) continue;
+    const node = n as CollectionTreeNode;
+    if (node.id === id) return node;
+    const hit = findTreeNode(node.children ?? [], id);
+    if (hit) return hit;
+  }
+  return undefined;
+}
+
+function sealTree(nodes: CollectionTreeNode[], keep: PendingLock[] = []): CollectionTreeNode[] {
+  const walk = (n: CollectionTreeNode): unknown => {
+    const sealed = seal('collection', n.id, n.name, n);
+    return isStub(sealed) ? sealed : { ...n, children: (n.children ?? []).map(walk) };
+  };
+  const out = nodes.map(walk);
+  for (const p of keep) {
+    const parent = p.parentId ? findTreeNode(out, p.parentId) : undefined;
+    if (parent) parent.children = [...(parent.children ?? []), p.stub as unknown as CollectionTreeNode];
+    else out.push(p.stub);
+  }
+  return out as CollectionTreeNode[];
+}
+
+function openTree(nodes: unknown[], place: { source: string; workspaceId: string; protocol: string }, parentId?: string): CollectionTreeNode[] {
+  const out: CollectionTreeNode[] = [];
+  for (const raw of Array.isArray(nodes) ? nodes : []) {
+    let node = raw as CollectionTreeNode;
+    if (isStub(raw)) {
+      const opened = openLocked<CollectionTreeNode>(raw, { ...place, ...(parentId ? { parentId } : {}) });
+      if (!opened) continue;
+      node = opened;
+    }
+    if (!node || typeof node.id !== 'string') continue;
+    out.push({ ...node, children: openTree(node.children ?? [], place, node.id) });
+  }
+  return out;
+}
+
+/** A tree without what this machine cannot open, and without leaving anything to unlock. */
+function peekTree(nodes: unknown[]): CollectionTreeNode[] {
+  const out: CollectionTreeNode[] = [];
+  for (const raw of Array.isArray(nodes) ? nodes : []) {
+    const node = isStub(raw) ? peekLocked<CollectionTreeNode>(raw) : raw as CollectionTreeNode;
+    if (node && typeof node.id === 'string') out.push({ ...node, children: peekTree(node.children ?? []) });
+  }
+  return out;
+}
+
+/** Items as they came in: locked ones opened where this machine can, the rest kept for Unlock. */
+function openList<T>(items: unknown[], place: { source: string; workspaceId: string }): T[] {
+  clearPending(place.source);
+  return (Array.isArray(items) ? items : []).flatMap(raw => {
+    if (!isStub(raw)) return [raw as T];
+    const opened = openLocked<T>(raw, place);
+    return opened ? [opened] : [];
+  });
+}
+
+const stubsOf = (source: string) => pendingStubs(source).map(p => p.stub);
+
 function upsertTree(nodes: CollectionTreeNode[], protocol: string, parentId: string | null, idOf: (id: string) => string = id => id): number {
   let count = 0;
   for (const node of nodes) {
@@ -808,8 +880,9 @@ function exportPrivateWorkspace(ws: WorkspaceRow, dir: string, scope: GitSyncSco
     if (scope.collections) {
       for (const protocol of SYNC_PROTOCOLS) {
         const tree = getCollectionTree(protocol);
-        if (tree.length === 0) continue;
-        writeJson(path.join(dir, `${protocol}.daakia.json`), { version: '1.0', protocol, collections: tree });
+        const keep = pendingStubs(`own:${ws.id}:collection:${protocol}`);
+        if (tree.length === 0 && keep.length === 0) continue;
+        writeJson(path.join(dir, `${protocol}.daakia.json`), { version: '1.0', protocol, collections: sealTree(tree, keep) });
         counts.collections++;
       }
     }
@@ -823,14 +896,20 @@ function exportPrivateWorkspace(ws: WorkspaceRow, dir: string, scope: GitSyncSco
       }
     }
     if (scope.environments) {
-      const environments = readEnvironments();
+      const environments = [
+        ...readEnvironments().map(e => seal('environment', e.id, e.name, e)),
+        ...stubsOf(`own:${ws.id}:environment`),
+      ];
       if (environments.length > 0) {
         writeJson(path.join(dir, 'environments.daakia.json'), { version: '1.0', kind: 'environments', environments });
         counts.environments += environments.length;
       }
     }
     if (scope.history) {
-      const entries = getHistory(100_000, 0).map(row => redactHistoryRow(row));
+      const entries = [
+        ...getHistory(100_000, 0).map(row => { const r = redactHistoryRow(row); return seal('history', historyLockId(r), '', r); }),
+        ...stubsOf(`own:${ws.id}:history`),
+      ];
       if (entries.length > 0) {
         writeJson(path.join(dir, 'history.daakia.json'), { version: '1.0', kind: 'history', entries });
         counts.history += entries.length;
@@ -855,7 +934,10 @@ function importPrivateWorkspace(dir: string, scope: GitSyncScope, counts: SyncBu
     if (scope.collections) {
       for (const protocol of SYNC_PROTOCOLS) {
         const doc = readJson<{ collections?: CollectionTreeNode[] }>(path.join(dir, `${protocol}.daakia.json`));
-        if (Array.isArray(doc?.collections)) counts.collections += upsertTree(doc.collections, protocol, null);
+        if (!Array.isArray(doc?.collections)) continue;
+        const source = `own:${meta.id}:collection:${protocol}`;
+        clearPending(source);
+        counts.collections += upsertTree(openTree(doc.collections, { source, workspaceId: meta.id, protocol }), protocol, null);
       }
     }
     if (scope.collections) {
@@ -864,11 +946,16 @@ function importPrivateWorkspace(dir: string, scope: GitSyncScope, counts: SyncBu
     }
     if (scope.environments) {
       const doc = readJson<{ environments?: SyncEnvironment[] }>(path.join(dir, 'environments.daakia.json'));
-      if (Array.isArray(doc?.environments)) counts.environments += mergeEnvironments(doc.environments);
+      if (Array.isArray(doc?.environments)) {
+        counts.environments += mergeEnvironments(openList<SyncEnvironment>(doc.environments, { source: `own:${meta.id}:environment`, workspaceId: meta.id }));
+      }
     }
     if (scope.history) {
       const doc = readJson<{ entries?: Parameters<typeof insertHistoryIfNew>[0][] }>(path.join(dir, 'history.daakia.json'));
-      for (const entry of doc?.entries ?? []) {
+      const entries = Array.isArray(doc?.entries)
+        ? openList<Parameters<typeof insertHistoryIfNew>[0]>(doc.entries, { source: `own:${meta.id}:history`, workspaceId: meta.id })
+        : [];
+      for (const entry of entries) {
         if (entry && insertHistoryIfNew(entry)) counts.history++;
       }
     }
@@ -882,7 +969,10 @@ function importPrivateWorkspace(dir: string, scope: GitSyncScope, counts: SyncBu
 
 function exportCommon(dir: string, scope: GitSyncScope, counts: SyncBundleCounts): void {
   if (scope.mockServers) {
-    const configs = loadSavedConfigs();
+    const configs = [
+      ...loadSavedConfigs().map(c => seal('mockServer', c.id, c.name, c)),
+      ...stubsOf('own:mockServer'),
+    ];
     if (configs.length > 0) {
       writeJson(path.join(dir, 'mock-servers.daakia.json'), { version: '1.0', kind: 'mock-servers', configs });
       counts.mockServers = configs.length;
@@ -939,8 +1029,9 @@ function importCommon(dir: string, scope: GitSyncScope, counts: SyncBundleCounts
   if (scope.mockServers) {
     const mocks = readJson<{ configs?: unknown[] }>(path.join(dir, 'mock-servers.daakia.json'));
     if (Array.isArray(mocks?.configs)) {
-      saveConfigs(mocks.configs as Parameters<typeof saveConfigs>[0]);
-      counts.mockServers = mocks.configs.length;
+      const configs = openList<Parameters<typeof saveConfigs>[0][number]>(mocks.configs, { source: 'own:mockServer', workspaceId: '' });
+      saveConfigs(configs);
+      counts.mockServers = configs.length;
     }
 
     const sm = readJson<{
@@ -1073,7 +1164,8 @@ function exportSharedWorkspace(ws: WorkspaceRow, me: SyncIdentity, root?: string
     const collections: Record<string, CollectionTreeNode[]> = {};
     for (const protocol of SYNC_PROTOCOLS) {
       const tree = getCollectionTree(protocol);
-      if (tree.length > 0) collections[protocol] = tree;
+      const keep = pendingStubs(`own:${ws.id}:collection:${protocol}`);
+      if (tree.length > 0 || keep.length > 0) collections[protocol] = sealTree(tree, keep);
     }
     return {
       version: '1.0',
@@ -1081,7 +1173,10 @@ function exportSharedWorkspace(ws: WorkspaceRow, me: SyncIdentity, root?: string
       owner: { id: me.id, name: me.name },
       workspace: { id: ws.id, name: ws.name, color: ws.color, docs: ws.docs },
       collections,
-      environments: readEnvironments(),
+      environments: [
+        ...readEnvironments().map(e => seal('environment', e.id, e.name, e)),
+        ...stubsOf(`own:${ws.id}:environment`),
+      ] as SyncEnvironment[],
       dk8s: ownDk8sPrefs(),
     };
   });
@@ -1133,10 +1228,13 @@ function importSharedWorkspace(doc: SharedWorkspaceDoc, ownerName: string): stri
       db.run('DELETE FROM collections WHERE workspace_id = ?', [localId]);
     }
     for (const [protocol, tree] of Object.entries(doc.collections ?? {})) {
-      if (SYNC_PROTOCOLS.includes(protocol) && Array.isArray(tree)) upsertTree(tree, protocol, null, idOf);
+      if (!SYNC_PROTOCOLS.includes(protocol) || !Array.isArray(tree)) continue;
+      const source = `shared:${localId}:collection:${protocol}`;
+      clearPending(source);
+      upsertTree(openTree(tree, { source, workspaceId: localId, protocol }), protocol, null, idOf);
     }
 
-    const envs = Array.isArray(doc.environments) ? doc.environments : [];
+    const envs = openList<SyncEnvironment>(Array.isArray(doc.environments) ? doc.environments : [], { source: `shared:${localId}:environment`, workspaceId: localId });
     const keep = new Set(envs.map(e => idOf(e.id)));
     for (const row of getAllEnvironments()) {
       if (!keep.has(row.id)) deleteEnvironment(row.id);
@@ -1245,6 +1343,7 @@ export function listRemoteTeams(): RemoteTeam[] {
  */
 export function exportFullBundle(root = getSyncFolder(), scopeOverride?: GitSyncScope): SyncBundleCounts {
   const me = getSyncIdentity();
+  setLockOwner(me);
   const scope = scopeOverride ?? getSyncScope();
   const counts = zeroCounts();
   const mine = userDir(me.id, root);
@@ -1315,6 +1414,7 @@ export function exportFullBundle(root = getSyncFolder(), scopeOverride?: GitSync
 /** Your own private data — written by this machine, or another one using your sync id. */
 export function importPrivateBundle(root = getSyncFolder(), scopeOverride?: GitSyncScope): SyncBundleCounts {
   const me = getSyncIdentity();
+  setLockOwner(me);
   const scope = scopeOverride ?? getSyncScope();
   const counts = zeroCounts();
   if (!fs.existsSync(privateDir(me.id, root))) return counts;
@@ -1351,13 +1451,14 @@ function readSharedDoc(ownerId: string, wsId: string): { doc: SharedWorkspaceDoc
  * Removing your copy is how you stop following it: nothing re-adds it.
  */
 export function importSharedFromTeam(): number {
+  setLockOwner(getSyncIdentity());
   let refreshed = 0;
   for (const ws of listWorkspaces()) {
     if (!ws.owner_id) continue;
     const prefix = `shared-${ws.owner_id}-`;
     const found = ws.id.startsWith(prefix) ? readSharedDoc(ws.owner_id, ws.id.slice(prefix.length)) : undefined;
     if (found && importSharedWorkspace(found.doc, found.ownerName)) refreshed++;
-    else { deleteWorkspace(ws.id); remove(TEAM_DK8S_COLLECTION, ws.id); }
+    else { deleteWorkspace(ws.id); remove(TEAM_DK8S_COLLECTION, ws.id); clearPendingPrefix(`shared:${ws.id}:`); }
   }
   refreshTeamKits();
   return refreshed;
@@ -1498,8 +1599,69 @@ export function listTeamOffers(): TeamOffer[] {
   return [...byOwner.values()].sort((a, b) => a.ownerName.localeCompare(b.ownerName));
 }
 
+/**
+ * Open a locked item with its password, then bring in everything under that
+ * lock: your own folder, teammates' workspaces, and a team folder you copied.
+ */
+export function unlockLockedItem(pendingKey: string, password: string): { ok: boolean; message: string } {
+  setLockOwner(getSyncIdentity());
+  const pending = listPending(p => p.key === pendingKey)[0];
+  const result = unlockWithPassword(pendingKey, password);
+  if (!result.ok || !result.lockId) return result;
+  const under = listPending(p => p.lockId === result.lockId);
+  if (pending && !under.some(p => p.key === pending.key)) under.push(pending);
+  /*
+    Your own items: only these, put in place. Re-importing the whole folder
+    would also bring back the last sync's copy of everything else, over what
+    you changed since.
+  */
+  for (const p of under.filter(x => x.source.startsWith('own:'))) {
+    const item = openLocked<unknown>(p.stub, { source: p.source, workspaceId: p.workspaceId, ...(p.parentId ? { parentId: p.parentId } : {}), ...(p.protocol ? { protocol: p.protocol } : {}) });
+    if (item) putBack(p, item);
+  }
+  /* A teammate's workspace is rebuilt from their file anyway; a team folder you copied is brought up to date. */
+  if (under.some(p => p.source.startsWith('shared:'))) importSharedFromTeam();
+  for (const s of new Set(under.map(p => p.source))) {
+    const m = /^team:([^:]+):(.+)$/.exec(s);
+    if (m) copyTeamFolder(m[1], m[2]);
+  }
+  return result;
+}
+
+/** One of your own items, just opened, into where it belongs. */
+function putBack(p: PendingLock, item: unknown): void {
+  const inWs = (fn: () => void) => (p.workspaceId && getWorkspace(p.workspaceId) ? withWorkspace(p.workspaceId, fn) : fn());
+  switch (p.kind) {
+    case 'collection':
+      inWs(() => { upsertTree(openTree([item], { source: p.source, workspaceId: p.workspaceId, protocol: p.protocol ?? 'rest' }, p.parentId), p.protocol ?? 'rest', p.parentId ?? null); });
+      break;
+    case 'environment':
+      inWs(() => { mergeEnvironments([item as SyncEnvironment]); });
+      break;
+    case 'history':
+      inWs(() => { insertHistoryIfNew(item as Parameters<typeof insertHistoryIfNew>[0]); });
+      break;
+    case 'mockServer': {
+      const cfg = item as ReturnType<typeof loadSavedConfigs>[number];
+      saveConfigs([...loadSavedConfigs().filter(c => c.id !== cfg.id), cfg]);
+      break;
+    }
+    case 'scratchpad': {
+      const f = item as { id: string; folderId: string; name: string; type: string; content: string; updatedAt?: string };
+      upsertScratchpad({ id: f.id, folderId: f.folderId, name: f.name, type: f.type, content: f.content, updatedAt: f.updatedAt || new Date().toISOString() });
+      break;
+    }
+    case 'aiChat': {
+      const c = item as { id: string; title: string; provider: string; model: string; messages: string; messageCount: number; tokenTotal: number };
+      upsertAiConversation({ id: c.id, title: c.title, provider: c.provider, model: c.model, messages: c.messages, message_count: c.messageCount, token_total: c.tokenTotal });
+      break;
+    }
+  }
+}
+
 /** Add, or bring up to date, your copy of a teammate's scratchpad folder. */
 export function copyTeamFolder(ownerId: string, folderId: string): { ok: boolean; message: string } {
+  setLockOwner(getSyncIdentity());
   if (!safeSegment(ownerId) || !safeSegment(folderId)) return { ok: false, message: 'That folder is not shared.' };
   for (const { root } of teamRoots()) {
     const doc = readTeamScratchDoc(readJson(path.join(teamShareDir(ownerId, root), SCRATCH_DIR, `${folderId}.daakia.json`)));
@@ -1587,9 +1749,10 @@ export function copyWorkspaceToMine(
     if (!found) return { ok: false, message: 'That workspace is no longer shared. Run Git Sync to refresh the list.' };
     name = found.doc.workspace.name;
     docs = found.doc.workspace.docs;
-    collections = found.doc.collections ?? {};
+    /* What is locked and not opened here does not come along. */
+    collections = Object.fromEntries(Object.entries(found.doc.collections ?? {}).map(([p, tree]) => [p, peekTree(tree)]));
     /* Their secrets arrive redacted; a copy starts them blank for you to fill. */
-    environments = (found.doc.environments ?? []).map(e => ({
+    environments = (found.doc.environments ?? []).flatMap(e => isStub(e) ? (peekLocked<SyncEnvironment>(e) ?? []) : [e]).map(e => ({
       id: e.id,
       name: e.name,
       isActive: e.isActive,
@@ -1650,8 +1813,8 @@ export function previewSharedWorkspace(ownerId: string, wsId: string): SharedWor
     workspaceId: wsId,
     name: found.doc.workspace.name,
     collections: Object.entries(found.doc.collections ?? {}).flatMap(([protocol, tree]) =>
-      (Array.isArray(tree) ? tree : []).map(c => ({ id: c.id, name: c.name, protocol, requests: count(c) }))),
-    environments: (found.doc.environments ?? []).map(e => ({
+      peekTree(Array.isArray(tree) ? tree : []).map(c => ({ id: c.id, name: c.name, protocol, requests: count(c) }))),
+    environments: (found.doc.environments ?? []).flatMap(e => isStub(e) ? (peekLocked<SyncEnvironment>(e) ?? []) : [e]).map(e => ({
       id: e.id,
       name: e.name,
       variables: e.variables.length,
@@ -2122,6 +2285,7 @@ async function syncClone(
  * Nothing private is ever written to a team's clone.
  */
 function exportTeamBundle(team: TeamRemote, me: SyncIdentity): number {
+  setLockOwner(me);
   const root = getTeamFolder(team.id);
   fs.rmSync(userDir(me.id, root), { recursive: true, force: true });
   writeJson(path.join(userDir(me.id, root), 'profile.json'), { version: '1.0', kind: 'profile', id: me.id, name: me.name } satisfies ProfileDoc);

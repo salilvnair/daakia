@@ -29,6 +29,7 @@
  * (logged, not a crash) — add handlers here the same way as the mock-server
  * block below when needed.
  */
+import { handleLocksGet, handleLocksSet, handleLocksRemove, handleLocksUnlock } from '../src/panel/main/handlers/item-lock-handler';
 import { startAutoSyncTimer } from '../src/services/git-sync';
 import { handleScanPickFolder, handleScanInspect, handleScanRun, handleScanEditorFolders } from '../src/panel/main/handlers/scan-handler';
 import {
@@ -315,6 +316,18 @@ export async function routeMessage(msg: { type: string; [key: string]: unknown }
       break;
     case 'gitSync:followKit':
       handleGitSyncFollowKit(msg as { ownerId?: string; on?: unknown }, post);
+      break;
+    case 'locks:get':
+      handleLocksGet(post);
+      break;
+    case 'locks:set':
+      handleLocksSet(msg as { kind?: unknown; items?: unknown; label?: unknown; password?: unknown }, post);
+      break;
+    case 'locks:remove':
+      handleLocksRemove(msg as { kind?: unknown; ids?: unknown }, post);
+      break;
+    case 'locks:unlock':
+      handleLocksUnlock(msg as { key?: unknown; password?: unknown }, post, () => broadcastSyncedData(post));
       break;
     case 'gitSync:copyTeamFolder':
       handleGitSyncCopyTeamFolder(msg as { ownerId?: string; folderId?: string }, post);

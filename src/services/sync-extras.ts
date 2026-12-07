@@ -24,6 +24,7 @@ import {
   getAiConversations, getAiConversationById, upsertAiConversation,
 } from '../storage/db';
 import { findSecrets, contentHash, COMMON_FILE, type SecretHit } from './sync-preview';
+import { seal, open as openLocked, isStub, lockOf, clearPending, pendingStubs } from './item-locks';
 import { isSensitiveName, redactAuth, redactPairs, redactUrl, REDACTED } from './sync-redact';
 
 /** Which of these groups a sync writes or reads. */
@@ -312,11 +313,25 @@ export function asRestore<T>(fn: () => T): T {
 
 // ─── Scratchpads ─────────────────────────────────────────────────────────────
 
+/** Items as they came in: locked ones opened where this machine can, the rest kept for Unlock. */
+function openAll<T>(items: unknown[] | undefined, source: string): T[] {
+  clearPending(source);
+  return (Array.isArray(items) ? items : []).flatMap(raw => {
+    if (!isStub(raw)) return [raw as T];
+    const opened = openLocked<T>(raw, { source, workspaceId: '' });
+    return opened ? [opened] : [];
+  });
+}
+
 function exportScratchpads(holds: Holds, held: (HeldItem & { hash: string })[]) {
   const folders = getScratchpadFolders();
-  const files = getScratchpads()
-    .filter(f => mayWrite(`scratchpad:${f.id}`, 'scratchpads', f.name, f.content ?? '', holds, held))
-    .map(f => ({ id: f.id, folderId: f.folder_id, name: f.name, type: f.type, content: f.content, createdAt: f.created_at, updatedAt: f.updated_at }));
+  const files = [
+    ...getScratchpads()
+      /* A locked scratchpad leaves encrypted, so there is nothing to hold back. */
+      .filter(f => lockOf('scratchpad', f.id) || mayWrite(`scratchpad:${f.id}`, 'scratchpads', f.name, f.content ?? '', holds, held))
+      .map(f => seal('scratchpad', f.id, f.name, { id: f.id, folderId: f.folder_id, name: f.name, type: f.type, content: f.content, createdAt: f.created_at, updatedAt: f.updated_at })),
+    ...pendingStubs('own:scratchpad').map(p => p.stub),
+  ];
   if (!folders.length && !files.length) return undefined;
   return { folders: folders.map(f => ({ id: f.id, name: f.name, parentId: f.parent_id, sortOrder: f.sort_order })), files };
 }
@@ -331,7 +346,7 @@ function importScratchpads(doc: { folders?: { id: string; name: string; parentId
     upsertScratchpadFolder({ id: f.id, name: f.name, parentId: f.parentId ?? null, sortOrder: Number(f.sortOrder) || 0 });
   }
   const local = new Map(getScratchpads().map(f => [f.id, f]));
-  for (const f of doc.files ?? []) {
+  for (const f of openAll<NonNullable<typeof doc.files>[number]>(doc.files, 'own:scratchpad')) {
     if (!f?.id || typeof f.content !== 'string') continue;
     const l = local.get(f.id);
     if (!l || l.content === f.content || l.updated_at < f.updatedAt) markArrived(`scratchpad:${f.id}`, f.content);
@@ -347,19 +362,22 @@ function importScratchpads(doc: { folders?: { id: string; name: string; parentId
 // ─── AI chats ────────────────────────────────────────────────────────────────
 
 function exportAiChats(holds: Holds, held: (HeldItem & { hash: string })[]) {
-  const chats = getAiConversations(100_000)
-    .map(c => getAiConversationById(c.id))
-    .filter((c): c is NonNullable<typeof c> => !!c)
-    .filter(c => mayWrite(`aiChat:${c.id}`, 'aiChats', c.title || 'Untitled chat', c.messages ?? '', holds, held))
-    /* No updated_at: writing a chat stamps it, so it would differ on every
-       machine and every sync would commit it again. */
-    .map(c => ({ id: c.id, title: c.title, provider: c.provider, model: c.model, messages: c.messages, messageCount: c.message_count, tokenTotal: c.token_total, createdAt: c.created_at }));
+  const chats = [
+    ...getAiConversations(100_000)
+      .map(c => getAiConversationById(c.id))
+      .filter((c): c is NonNullable<typeof c> => !!c)
+      .filter(c => lockOf('aiChat', c.id) || mayWrite(`aiChat:${c.id}`, 'aiChats', c.title || 'Untitled chat', c.messages ?? '', holds, held))
+      /* No updated_at: writing a chat stamps it, so it would differ on every
+         machine and every sync would commit it again. */
+      .map(c => seal('aiChat', c.id, c.title || 'Untitled chat', { id: c.id, title: c.title, provider: c.provider, model: c.model, messages: c.messages, messageCount: c.message_count, tokenTotal: c.token_total, createdAt: c.created_at })),
+    ...pendingStubs('own:aiChat').map(p => p.stub),
+  ];
   return chats.length ? { chats } : undefined;
 }
 
 function importAiChats(doc: { chats?: { id: string; title: string; provider: string; model: string; messages: string; messageCount: number; tokenTotal: number }[] }): number {
   let n = 0;
-  for (const c of doc.chats ?? []) {
+  for (const c of openAll<NonNullable<typeof doc.chats>[number]>(doc.chats, 'own:aiChat')) {
     if (!c?.id || typeof c.messages !== 'string') continue;
     const l = getAiConversationById(c.id);
     if (!l || l.messages === c.messages || l.message_count <= c.messageCount) markArrived(`aiChat:${c.id}`, c.messages);

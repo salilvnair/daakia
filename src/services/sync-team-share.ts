@@ -29,6 +29,7 @@ import {
   type ScratchpadFolderRow,
 } from '../storage/db';
 import { findSecrets, contentHash, COMMON_FILE } from './sync-preview';
+import { seal, open as openLocked, isStub, lockOf, clearPending, type LockedStub } from './item-locks';
 
 export interface TeamScratchFolder { id: string; name: string; parentId: string | null; sortOrder: number }
 export interface TeamScratchFile { id: string; folderId: string; name: string; type: string; content: string; updatedAt: string }
@@ -40,7 +41,8 @@ export interface TeamScratchDoc {
   folder: { id: string; name: string };
   /** The subfolders, at any depth. The shared folder itself is `folder`. */
   folders: TeamScratchFolder[];
-  files: TeamScratchFile[];
+  /** A locked file is a sealed stub: it goes whatever it holds, since only the password opens it. */
+  files: (TeamScratchFile | LockedStub)[];
   /** Files left out because they look like they hold a token. Counted, never named. */
   held: number;
 }
@@ -74,8 +76,10 @@ export function buildTeamScratchDoc(folderId: string, owner: { id: string; name:
   const ids = subtree(top.id, all);
   let held = 0;
   const files = getScratchpads().filter(p => ids.has(p.folder_id)).flatMap(p => {
+    const file = { id: p.id, folderId: p.folder_id, name: p.name, type: p.type, content: p.content ?? '', updatedAt: p.updated_at };
+    if (lockOf('scratchpad', p.id)) return [seal('scratchpad', p.id, p.name, file)];
     if (findSecrets(p.content ?? '').length) { held++; return []; }
-    return [{ id: p.id, folderId: p.folder_id, name: p.name, type: p.type, content: p.content ?? '', updatedAt: p.updated_at }];
+    return [file];
   });
   return {
     version: '1.0', kind: 'team-scratchpads', owner,
@@ -94,7 +98,8 @@ export function readTeamScratchDoc(raw: unknown): TeamScratchDoc | undefined {
   const folders = (Array.isArray(d.folders) ? d.folders : [])
     .filter(f => f && typeof f.id === 'string' && typeof f.name === 'string');
   const files = (Array.isArray(d.files) ? d.files : [])
-    .filter(f => f && typeof f.id === 'string' && typeof f.folderId === 'string' && typeof f.name === 'string' && typeof f.content === 'string');
+    .filter(f => isStub(f) || (f && typeof f.id === 'string' && typeof (f as TeamScratchFile).folderId === 'string'
+      && typeof (f as TeamScratchFile).name === 'string' && typeof (f as TeamScratchFile).content === 'string'));
   return {
     version: '1.0', kind: 'team-scratchpads',
     owner: { id: d.owner.id, name: typeof d.owner.name === 'string' ? d.owner.name : '' },
@@ -115,7 +120,7 @@ function docHash(doc: TeamScratchDoc): string {
   return contentHash(JSON.stringify({
     name: doc.folder.name,
     folders: doc.folders.map(f => [f.id, f.name, f.parentId]),
-    files: doc.files.map(f => [f.id, f.folderId, f.name, f.type, f.content]),
+    files: doc.files.map(f => isStub(f) ? [f.id, f.__locked.data] : [f.id, f.folderId, f.name, f.type, f.content]),
   }));
 }
 
@@ -133,6 +138,16 @@ export function copyState(doc: TeamScratchDoc): { copied: boolean; changed: bool
  */
 export function copyTeamScratchFolder(doc: TeamScratchDoc, ownerName: string): { ok: boolean; message: string } {
   const owner = doc.owner.id;
+  /* Locked files open if you have unlocked them; the rest wait in the Locked list under Scratchpads. */
+  const source = `team:${owner}:${doc.folder.id}`;
+  clearPending(source);
+  let locked = 0;
+  const opened: TeamScratchFile[] = doc.files.flatMap(f => {
+    if (!isStub(f)) return [f];
+    const file = openLocked<TeamScratchFile>(f, { source, workspaceId: '' });
+    if (!file) locked++;
+    return file ? [file] : [];
+  });
   const idOf = (id: string) => teamCopyId(owner, id);
   const topId = idOf(doc.folder.id);
   const allFolders = getScratchpadFolders();
@@ -163,12 +178,14 @@ export function copyTeamScratchFolder(doc: TeamScratchDoc, ownerName: string): {
   }
   const now = new Date().toISOString();
   const theirFiles = new Set<string>();
-  for (const f of doc.files) {
+  for (const f of opened) {
     const folderId = theirFolders.has(f.folderId) ? idOf(f.folderId) : topId;
     theirFiles.add(idOf(f.id));
     upsertScratchpad({ id: idOf(f.id), folderId, name: f.name, type: f.type || 'text', content: f.content, updatedAt: now });
   }
 
+  /* A file still locked here is theirs too: an earlier copy of it stays. */
+  for (const f of doc.files) if (isStub(f)) theirFiles.add(idOf(f.id));
   /* What they deleted goes from the copy; what you added to it stays. */
   const prefix = teamCopyId(owner, '');
   let removed = 0;
@@ -186,8 +203,8 @@ export function copyTeamScratchFolder(doc: TeamScratchDoc, ownerName: string): {
   copies[`${owner}:${doc.folder.id}`] = { hash: docHash(doc), at: now };
   setSetting(COPIES_KEY, copies);
 
-  const n = doc.files.length;
-  const files = `${n} file${n === 1 ? '' : 's'}`;
+  const n = opened.length;
+  const files = `${n} file${n === 1 ? '' : 's'}${locked ? `, ${locked} locked (unlock ${locked === 1 ? 'it' : 'them'} under Scratchpads)` : ''}`;
   return existed
     ? { ok: true, message: `Updated "${name}" from ${ownerName}: ${files}${removed ? `, ${removed} they removed` : ''}. Your copy as it was is in the Bin.` }
     : { ok: true, message: `Added "${name}" to your scratchpads: ${files}.` };
