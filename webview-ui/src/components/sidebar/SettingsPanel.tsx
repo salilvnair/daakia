@@ -940,7 +940,7 @@ function DevToolsSettingsPage() {
   return (
     <div className="flex flex-col h-full min-h-0">
       {/* Sub-tab bar */}
-      <div className="px-3 pt-2 pb-0 border-b border-[var(--color-surface-border)] shrink-0">
+      <div className="px-[24px] pt-2 pb-0 border-b border-[var(--color-surface-border)] shrink-0">
         <TabView
           tabs={DEVTOOLS_TABS as TabItem[]}
           activeTab={active}
@@ -951,8 +951,9 @@ function DevToolsSettingsPage() {
         />
       </div>
       {/* Content */}
-      <div className="flex-1 min-h-0 overflow-hidden">
-        {active === 'memory' && <PerformanceTab />}
+      {/* The same 24px each side as every other Settings page. */}
+      <div className="flex-1 min-h-0 overflow-hidden px-[24px] pt-2">
+        {active === 'memory' && <PerformanceTab inset />}
         {active === 'audit' && <AuditLogTab />}
         {active === 'audit-config' && <AuditConfigTab />}
         {active === 'db' && <DbExplorerTab />}
