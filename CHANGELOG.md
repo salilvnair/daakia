@@ -4,6 +4,55 @@ All notable changes to the Daakia API Client extension are documented here.
 
 ---
 
+## [3.4.12] — 2026-12-07
+
+Git Sync carries the rest of what Daakia keeps, shows what a sync will send
+before it goes, and can share a dk8s kit and scratchpad folders with a team.
+
+### Added
+
+- **Seven more things to sync:** scratchpads, settings and keymap, open tabs
+  and tab groups, the dk8s kit (on by default), DkGH boards, audit choices and
+  AI chats (off by default). Each card says what goes and what stays: the
+  proxy and its password, responses, project folders and local ports never
+  leave the machine, and credentials in open tabs are taken out.
+- **Before it leaves:** Check lists what the next sync will add, change and
+  remove, by group. A scratchpad, AI chat or connectivity test that looks like
+  it holds a token is held back, shown by its line and a masked preview, until
+  you choose Keep it out or Send it anyway.
+- **Lock your private folder** with the vault passphrase. A locked vault stops
+  the sync rather than writing anything in the clear.
+- **When to sync:** the Sync button with a sync on start and on close (the
+  default), only when you press Sync, auto sync a minute after auto-save
+  settles, or every 15 minutes when something changed. The old interval
+  setting becomes "after auto-save".
+- **Go back to an earlier sync:** pick a sync and the groups to restore.
+  Today's copy goes to the Bin first, so a restore can be undone.
+- **A new machine:** lists what your remote holds, with sizes and when each
+  group was last synced; tick what to bring in.
+- **Team sharing beyond workspaces:** each team remote can get your dk8s kit
+  (loggers and determinants, field readers, forward sets) and scratchpad
+  folders you pick. A scratchpad that looks like it holds a token never goes
+  to a team. "From your teams" lets you use a teammate's kit beside your own,
+  or add a copy of their folder and update it when they change it.
+- **What each remote gets:** a table of what your own remote and each team
+  remote receive.
+
+### Changed
+
+- A group switched off stops being sent from this machine; what is already on
+  your remote stays for your other machines.
+- There is always an active environment when you have one: the one you had,
+  else the last you used, else the first.
+- Environments' import and export are grouped into two submenus, as in
+  Collections. Global's menu keeps Edit and Export as JSON.
+- History's Expand all and Collapse all sit beside its menu.
+- Focus mode's Exit matches presentation mode's.
+- Git Sync, Vault, Bin, Keymap and Power Features use the same page padding
+  as Appearance, and Git Sync's cards run full width.
+
+---
+
 ## [3.4.11] — 2026-12-07
 
 Focus mode, to put every other tab out of the way, and presentation mode, to

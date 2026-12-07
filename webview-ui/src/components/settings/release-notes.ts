@@ -49,6 +49,20 @@ export interface Release {
  */
 export const RELEASES: Release[] = [
   {
+    version: '3.4.12',
+    date: '2026-12-07',
+    headline: 'Git Sync carries the rest of what Daakia keeps, shows what a sync will send before it goes, and shares a dk8s kit and scratchpad folders with a team.',
+    lines: [
+      { kind: 'feature', area: 'Git Sync', text: 'Seven more groups: scratchpads, settings and keymap, open tabs, the dk8s kit, DkGH boards, audit choices and AI chats. Each says what goes and what stays on this machine.' },
+      { kind: 'feature', area: 'Git Sync', text: 'Check shows what the next sync will send, and holds back anything that looks like a token until you decide.' },
+      { kind: 'feature', area: 'Git Sync', text: 'Lock your private folder with the vault passphrase; choose when to sync, with the Sync button plus start and close as the default.' },
+      { kind: 'feature', area: 'Git Sync', text: 'Go back to an earlier sync, undoable from the Bin, and set up a new machine by ticking what to bring in.' },
+      { kind: 'feature', area: 'Git Sync', text: "Share your dk8s kit and scratchpad folders with a team remote; use a teammate's kit beside yours, or add a copy of their folder." },
+      { kind: 'change', area: 'Environments', text: 'There is always an active environment, and import and export are grouped like Collections.' },
+      { kind: 'change', area: 'History', text: 'Expand all and Collapse all sit beside the menu.' },
+    ],
+  },
+  {
     version: '3.4.11',
     date: '2026-12-07',
     headline: 'Focus mode, to put every other tab out of the way, and presentation mode, to show a request to a room.',
