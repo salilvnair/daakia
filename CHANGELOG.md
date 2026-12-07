@@ -4,6 +4,37 @@ All notable changes to the Daakia API Client extension are documented here.
 
 ---
 
+## [3.4.11] — 2026-12-07
+
+Focus mode, to put every other tab out of the way, and presentation mode, to
+show a request to a room.
+
+### Added
+
+- **Focus on a tab or a tab group.** Right-click a tab, or Alt+F (Alt+Shift+F
+  for its group): the strip shows only that tab or group, with a bar saying
+  how many are hidden and the way out. The sidebar, collections, history and
+  the env selector stay. A tab you open, duplicate or switch to joins the
+  focus; closing the last focused tab ends it. While focused, the bulk closes
+  (Close Others, to the right, to the left, All) are left out, since they
+  would close tabs you cannot see.
+- **Presentation mode** (Alt+Shift+P, or from the tab menu): no rail, tab
+  strip, sidebar or DevTools, and the request and response at 135%. A pill in
+  the corner, faint until you point at it, sizes the text from 115% to 175%;
+  Alt+= and Alt+- do the same.
+- **Leaving either mode:** Escape, Exit on screen, or right-click anywhere.
+  Escape closes an open menu or dialog first.
+- **Settings → Keymap → View:** the six shortcuts, rebindable, the
+  presentation text size, and "Focus also hides the sidebar" (off).
+
+### Fixed
+
+- Escape that closed a right-click menu also reached whatever was listening
+  behind it.
+- The Connectivity tab's protocol colours follow the theme.
+
+---
+
 ## [3.4.10] — 2026-12-06
 
 Every pod opens on its log.

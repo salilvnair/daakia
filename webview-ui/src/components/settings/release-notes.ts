@@ -49,6 +49,17 @@ export interface Release {
  */
 export const RELEASES: Release[] = [
   {
+    version: '3.4.11',
+    date: '2026-12-07',
+    headline: 'Focus mode, to put every other tab out of the way, and presentation mode, to show a request to a room.',
+    lines: [
+      { kind: 'feature', area: 'Tabs', text: 'Focus on a tab (Alt+F) or its group (Alt+Shift+F), from the tab menu too: only those tabs show, the sidebar and env selector stay, and tabs you open or switch to join.' },
+      { kind: 'feature', area: 'View', text: 'Presentation mode (Alt+Shift+P): no chrome, the request and response larger, and a pill to size them from 115% to 175%.' },
+      { kind: 'feature', area: 'View', text: 'Escape, Exit or right-click anywhere leaves either mode. The keys, the presentation size and whether focus hides the sidebar are in Settings → Keymap → View.' },
+      { kind: 'fix', area: 'dk8s', text: 'The Connectivity tab\'s protocol colours follow the theme.' },
+    ],
+  },
+  {
     version: '3.4.10',
     date: '2026-12-06',
     headline: 'Every pod opens on its log.',
