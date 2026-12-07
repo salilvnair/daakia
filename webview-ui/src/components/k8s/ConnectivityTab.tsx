@@ -19,7 +19,7 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import {
-  IconButtonView, IconSize, CheckboxView, KeyValueTableView, EditorView, CopyButtonView, type KeyValueTableRow, type EditorLanguage,
+  IconButtonView, IconSize, CheckboxView, KeyValueTableView, EditorView, CopyButtonView, ResizablePanelView, type KeyValueTableRow, type EditorLanguage,
 } from '@salilvnair/dui';
 import {
   ChevronRightIcon, CloseIcon, PlayIcon, RefreshIcon, GlobeIcon, PlugIcon, SignpostIcon, DatabaseIcon, LeafIcon, CacheBoltIcon,
@@ -717,13 +717,16 @@ function HttpResponse({ result, test }: { result: ConnResult; test?: Test }) {
         ) : <span style={{ fontSize: 12, color: MUTED }}>This runner did not report the headers.</span>
       ) : !text ? (
         <span style={{ fontSize: 12, color: MUTED }}>{result.method === 'HEAD' ? 'A HEAD request has no body.' : '(empty body)'}</span>
-      ) : lang === 'html' && html === 'preview' ? (
-        <iframe title="Response preview" sandbox="" srcDoc={text}
-                style={{ width: '100%', height: 320, borderRadius: 10, border: `1px solid ${BORDER}`, background: '#fff' }} />
       ) : (
-        <div style={{ height: 320, borderRadius: 10, overflow: 'hidden', border: `1px solid ${BORDER}` }}>
-          <EditorView value={text} language={lang} readOnly height="100%" wordWrap />
-        </div>
+        // One panel for Source and Preview, so the height dragged to stays when switching.
+        <ResizablePanelView defaultHeight={320} minHeight={120} maxHeight={1600} borderRadius={10}>
+          {lang === 'html' && html === 'preview' ? (
+            <iframe title="Response preview" sandbox="" srcDoc={text}
+                    style={{ width: '100%', height: '100%', border: 0, display: 'block', background: '#fff' }} />
+          ) : (
+            <EditorView value={text} language={lang} readOnly height="100%" wordWrap />
+          )}
+        </ResizablePanelView>
       )}
     </div>
   );
