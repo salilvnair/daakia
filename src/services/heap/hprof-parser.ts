@@ -19,8 +19,8 @@
  * obvious optimisation later is to cache record offsets in pass A so B and C
  * seek rather than re-walk, which is why the walk is factored into one function.
  */
-import { openSync, readSync, closeSync, statSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from 'fs';
-import { gunzipSync } from 'zlib';
+import { openSync, readSync, closeSync, statSync, mkdtempSync, rmSync } from 'fs';
+import { execFileSync } from 'child_process';
 import { readSidecar, writeSidecar } from './heap-cache';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -215,12 +215,36 @@ function isGzip(path: string): boolean {
  * a stream. Decompressing once up front is simpler and faster than making every
  * read path handle compression, at the cost of temporary disk — which is the
  * right trade when the alternative is not supporting compressed dumps at all.
+ *
+ * Streamed, never held whole: a 4 GB dump in one Buffer is past the 2 GiB an
+ * ArrayBuffer may be in VS Code's runtime. zlib streams only asynchronously and
+ * the parse is synchronous, so a short-lived child does the streaming and this
+ * waits for it.
  */
+const GUNZIP_SCRIPT =
+  "const fs=require('fs'),zlib=require('zlib'),{pipeline}=require('stream');" +
+  "pipeline(fs.createReadStream(process.argv[1]),zlib.createGunzip(),fs.createWriteStream(process.argv[2])," +
+  "e=>{if(e){process.stderr.write(String(e.message||e));process.exit(1)}})";
+
+function gunzipToFile(src: string, out: string): void {
+  try {
+    execFileSync(process.execPath, ['-e', GUNZIP_SCRIPT, src, out], {
+      // The extension host's binary is Electron; this makes it behave as node.
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+      stdio: ['ignore', 'ignore', 'pipe'],
+      windowsHide: true,
+    });
+  } catch (err) {
+    const stderr = (err as { stderr?: Buffer }).stderr?.toString().trim();
+    throw new Error(`the dump could not be decompressed${stderr ? `: ${stderr}` : ''}`);
+  }
+}
+
 function withDecompressed<T>(path: string, run: (p: string) => T): T {
   const dir = mkdtempSync(join(tmpdir(), 'daakia-heap-'));
   const out = join(dir, 'dump.hprof');
   try {
-    writeFileSync(out, gunzipSync(readFileSync(path)));
+    gunzipToFile(path, out);
     return run(out);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -524,8 +548,24 @@ function parseHprofUncompressed(path: string, opts: ParseOptions = {}): HeapInde
     // miss duplicated values and credentials entirely.
     let textCandidates = 0;
 
-    type Pending = { row: number; classId: number; kind: number; shallow: number };
-    const pending: Pending[] = [];
+    // One row per object, in typed columns that grow as the walk goes. These
+    // used to be one JS object per heap object; at 80M objects that is ~6 GB of
+    // JS heap, and VS Code's runtime caps the JS heap at 4 GB whatever
+    // --max-old-space-size says.
+    let cap = estimate;
+    let rowClass = new Float64Array(cap);     // class id: an address, so 48 bits
+    let rowShallow = new Int32Array(cap);
+    let rowKind = new Uint8Array(cap);
+    const addRow = (classId: number, kind: number, shallowBytes: number): number => {
+      if (count === cap) {
+        cap = Math.ceil(cap * 1.5);
+        const c = new Float64Array(cap); c.set(rowClass); rowClass = c;
+        const sh = new Int32Array(cap); sh.set(rowShallow); rowShallow = sh;
+        const k = new Uint8Array(cap); k.set(rowKind); rowKind = k;
+      }
+      rowClass[count] = classId; rowShallow[count] = shallowBytes; rowKind[count] = kind;
+      return count++;
+    };
     const rootsRaw: { objId: number; tag: number }[] = [];
 
     walk(r, idSize, bodyStart, {
@@ -538,22 +578,16 @@ function parseHprofUncompressed(path: string, opts: ParseOptions = {}): HeapInde
           instanceCount: 0, shallowBytes: 0,
         });
         if (c.staticRefs.length) staticRefsByClass.set(c.classId, c.staticRefs);
-        if (ids.get(c.classId) === -1) {
-          ids.set(c.classId, count);
-          pending.push({ row: count++, classId: c.classId, kind: KIND_CLASS, shallow: 0 });
-        }
+        if (ids.get(c.classId) === -1) ids.set(c.classId, addRow(c.classId, KIND_CLASS, 0));
       },
       onInstance: (objId, classId, _at, nBytes) => {
-        ids.set(objId, count);
-        pending.push({ row: count++, classId, kind: KIND_INSTANCE, shallow: nBytes });
+        ids.set(objId, addRow(classId, KIND_INSTANCE, nBytes));
       },
       onObjectArray: (objId, arrayClassId, _at, n) => {
-        ids.set(objId, count);
-        pending.push({ row: count++, classId: arrayClassId, kind: KIND_OBJECT_ARRAY, shallow: n * idSize });
+        ids.set(objId, addRow(arrayClassId, KIND_OBJECT_ARRAY, n * idSize));
       },
       onPrimitiveArray: (objId, t, n, bytes) => {
-        ids.set(objId, count);
-        pending.push({ row: count++, classId: primClass(t).classId, kind: KIND_PRIMITIVE_ARRAY, shallow: bytes });
+        ids.set(objId, addRow(primClass(t).classId, KIND_PRIMITIVE_ARRAY, bytes));
         if ((t === 8 || t === 5) && n > 0 && n <= 4096) textCandidates++;
       },
       onRoot: (objId, tag) => rootsRaw.push({ objId, tag }),
@@ -571,23 +605,28 @@ function parseHprofUncompressed(path: string, opts: ParseOptions = {}): HeapInde
     }
 
     // ── Materialise the columnar arrays ─────────────────────────────────────
-    const classOf = new Int32Array(count).fill(-1);
-    const shallow = new Int32Array(count);
-    const kind = new Uint8Array(count);
+    const classOf = new Int32Array(count);
+    // Exact-length copies, so the index does not carry the growth slack.
+    const shallow = rowShallow.slice(0, count);
+    const kind = rowKind.slice(0, count);
     const flags = new Uint8Array(count);
     let totalBytes = 0;
 
-    for (const p of pending) {
-      classOf[p.row] = classRowOf.get(p.classId) ?? -1;
-      shallow[p.row] = p.shallow;
-      kind[p.row] = p.kind;
-      totalBytes += p.shallow;
-      if (p.kind !== KIND_CLASS) {
-        const c = classById.get(p.classId);
-        if (c) { c.instanceCount++; c.shallowBytes += p.shallow; }
+    // Neighbouring objects are often of one class; skip the Map when they are.
+    let lastClassId = NaN, lastClassRow = -1;
+    for (let row = 0; row < count; row++) {
+      const classId = rowClass[row];
+      if (classId !== lastClassId) { lastClassId = classId; lastClassRow = classRowOf.get(classId) ?? -1; }
+      classOf[row] = lastClassRow;
+      const bytes = shallow[row];
+      totalBytes += bytes;
+      if (kind[row] !== KIND_CLASS && lastClassRow >= 0) {
+        const c = classes[lastClassRow];
+        c.instanceCount++; c.shallowBytes += bytes;
       }
     }
-    pending.length = 0;
+    // The growable columns are done with; let them go before pass B allocates.
+    rowClass = rowShallow = rowKind = undefined as never;
 
     const roots: GcRoot[] = [];
     for (const { objId, tag } of rootsRaw) {

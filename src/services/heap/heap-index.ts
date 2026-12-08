@@ -18,54 +18,94 @@
  *
  * A Map<bigint, number> would allocate two boxed values per entry and is the
  * single fastest way to make a large parse run out of memory. This keeps keys in
- * a Float64Array instead: heap addresses on 64-bit VMs fit in 48 bits, well
- * inside the 53 bits a double represents exactly, so a Number key is lossless.
+ * typed arrays instead, split into their high and low 32 bits: heap addresses on
+ * 64-bit VMs fit in 48 bits, so a Number key splits losslessly.
+ *
+ * Split rather than one Float64Array because VS Code's runtime (Electron) will
+ * not allocate any single ArrayBuffer of 2 GiB or more. A Float64Array of 2^28
+ * slots is exactly 2 GiB, which is what a 3 GB dump asked for, and the parse
+ * died before reading a record with "Array buffer allocation failed". Two
+ * Uint32Arrays hold the same keys at 1 GiB each.
  *
  * Id 0 is the null reference and never names an object, which makes 0 a safe
  * empty sentinel and avoids a separate occupancy bitmap.
  */
+/** 2^28 slots: each column stays at or under 1 GiB. */
+const MAX_SLOTS = 1 << 28;
+const MAX_LOAD = 0.75;
+
 export class IdMap {
-  private keys: Float64Array;
-  private vals: Int32Array;
-  private mask: number;
+  private hi!: Uint32Array;
+  private lo!: Uint32Array;
+  private vals!: Int32Array;
+  private mask = 0;
+  private limit = 0;
   private _size = 0;
 
   constructor(expected: number) {
-    // Load factor 0.5, rounded up to a power of two so the probe can mask.
+    // Room for the estimate at about two-thirds full, rounded up to a power of
+    // two so the probe can mask. The estimate is a guess from the file size, so
+    // the table grows if it turns out low rather than silently filling up.
     let cap = 16;
-    while (cap < expected * 2) cap *= 2;
-    this.keys = new Float64Array(cap);
+    while (cap < expected * 1.5 && cap < MAX_SLOTS) cap *= 2;
+    this.allocate(cap);
+  }
+
+  private allocate(cap: number): void {
+    this.hi = new Uint32Array(cap);
+    this.lo = new Uint32Array(cap);
     this.vals = new Int32Array(cap);
     this.mask = cap - 1;
+    this.limit = Math.floor(cap * MAX_LOAD);
   }
 
   get size(): number { return this._size; }
 
   /** Fibonacci-ish scramble — object ids are addresses and cluster hard on their low bits. */
-  private slot(key: number): number {
-    let h = Math.imul(key >>> 0, 0x9e3779b1) ^ Math.imul((key / 0x100000000) >>> 0, 0x85ebca6b);
-    return (h >>> 0) & this.mask;
+  private slot(lo: number, hi: number): number {
+    return ((Math.imul(lo, 0x9e3779b1) ^ Math.imul(hi, 0x85ebca6b)) >>> 0) & this.mask;
+  }
+
+  private grow(): void {
+    const cap = this.mask + 1;
+    if (cap >= MAX_SLOTS) {
+      throw new Error(
+        `this dump has more than ${this.limit.toLocaleString('en-US')} objects, more than Daakia can index in VS Code's memory`,
+      );
+    }
+    const { hi, lo, vals } = this;
+    this.allocate(cap * 2);
+    for (let i = 0; i < cap; i++) {
+      if (lo[i] !== 0 || hi[i] !== 0) this.place(lo[i], hi[i], vals[i]);
+    }
+  }
+
+  /** Insert or overwrite; returns true when the key was new. */
+  private place(l: number, h: number, value: number): boolean {
+    let i = this.slot(l, h);
+    for (;;) {
+      const kl = this.lo[i], kh = this.hi[i];
+      if (kl === 0 && kh === 0) { this.lo[i] = l; this.hi[i] = h; this.vals[i] = value; return true; }
+      if (kl === l && kh === h) { this.vals[i] = value; return false; }
+      i = (i + 1) & this.mask;
+    }
   }
 
   set(key: number, value: number): void {
     if (key === 0) return;
-    let i = this.slot(key);
-    for (;;) {
-      const k = this.keys[i];
-      if (k === 0) { this.keys[i] = key; this.vals[i] = value; this._size++; return; }
-      if (k === key) { this.vals[i] = value; return; }
-      i = (i + 1) & this.mask;
-    }
+    if (this._size >= this.limit) this.grow();
+    if (this.place(key >>> 0, (key / 0x100000000) >>> 0, value)) this._size++;
   }
 
   /** Row index for this id, or -1. Callers must treat -1 as "outside the dump". */
   get(key: number): number {
     if (key === 0) return -1;
-    let i = this.slot(key);
+    const l = key >>> 0, h = (key / 0x100000000) >>> 0;
+    let i = this.slot(l, h);
     for (;;) {
-      const k = this.keys[i];
-      if (k === 0) return -1;
-      if (k === key) return this.vals[i];
+      const kl = this.lo[i], kh = this.hi[i];
+      if (kl === l && kh === h) return this.vals[i];
+      if (kl === 0 && kh === 0) return -1;
       i = (i + 1) & this.mask;
     }
   }
