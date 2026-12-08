@@ -17,7 +17,8 @@
  */
 import { useState, useEffect } from 'react';
 import { ModalView, ButtonView, SelectInputView, IconButtonView, EditorView, type EditorLanguage } from '@salilvnair/dui';
-import { SendIcon, WandIcon } from '../../../icons';
+import { SendIcon } from '../../../icons';
+import { BodyFormatBar, useBodyWrap } from '../../shared/controls/BodyFormatBar';
 import { copyText } from '../../../utils/clipboard';
 import { useCopyTick, CopyGlyph } from '../../shared/CopyTick';
 import { KeyValueTable, type KeyValueRow } from '../../shared';
@@ -161,27 +162,7 @@ export function ConnectPayloadModal({
     ? PLACEHOLDER_BY_TYPE[contentType] ?? 'Request body'
     : (isWs && contentType === 'raw') ? 'subscribe orders' : '{\n  "token": "value"\n}';
 
-  const canPrettify = !isForm && (language === 'json' || language === 'xml');
-
-  /** Reformat the payload in place — JSON via parse/stringify (same as REST's body
-   *  Prettify), XML via a light indent pass. Invalid input is left untouched. */
-  const handlePrettify = () => {
-    if (language === 'json') {
-      try { onBodyChange(JSON.stringify(JSON.parse(body), null, 2)); } catch { /* leave invalid JSON alone */ }
-      return;
-    }
-    if (language === 'xml') {
-      const flat = body.replace(/>\s+</g, '><').trim();
-      let depth = 0;
-      const out = flat.replace(/></g, '>\n<').split('\n').map(line => {
-        if (/^<\//.test(line)) depth = Math.max(0, depth - 1);
-        const indented = '  '.repeat(depth) + line;
-        if (/^<[^/!?][^>]*[^/]>$/.test(line)) depth += 1;
-        return indented;
-      }).join('\n');
-      onBodyChange(out);
-    }
-  };
+  const wrap = useBodyWrap();
 
   return (
     <ModalView
@@ -233,9 +214,9 @@ export function ConnectPayloadModal({
 
           {/* Same affordance as REST's body toolbar. Only offered where the payload has a
               structure worth reformatting. */}
-          {canPrettify && (
+          {!isForm && (
             <div className="ml-auto flex items-center gap-1">
-              <IconButtonView icon={<WandIcon size={14} />} size="md" tooltip="Prettify" onClick={handlePrettify} />
+              <BodyFormatBar language={language} value={body} onChange={onBodyChange} accentColor={accentColor} />
               <IconButtonView icon={<CopyGlyph copied={bodyCopy.copied} size={14} />} size="md" tooltip={bodyCopy.copied ? 'Copied' : 'Copy'}
                               onClick={() => { void copyText(body).then(ok => { if (ok) bodyCopy.flash(); }); }} />
             </div>
@@ -264,6 +245,7 @@ export function ConnectPayloadModal({
                 language={language}
                 placeholder={placeholder}
                 height="100%"
+                wordWrap={wrap}
                 bordered
               />
             </div>

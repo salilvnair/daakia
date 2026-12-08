@@ -4,6 +4,290 @@ All notable changes to the Daakia API Client extension are documented here.
 
 ---
 
+## [3.4.14] — 2026-12-07
+
+Lock any collection, environment, history entry, scratchpad, mock server or AI
+chat with a password of its own.
+
+### Added
+
+- **Lock…** in the right-click menu of collections and folders, environments,
+  history entries and days, scratchpads and their folders, mock servers and AI
+  chats. A folder or a day is one lock. The item stays open on this machine
+  and opens on your other machines with your vault passphrase; wherever Git
+  Sync writes it, it is encrypted, and anybody else enters the password once.
+  Locked items show a lock beside their name; Change password… and Remove lock
+  sit under it.
+- **Locked lists:** what arrives locked shows in its panel with Unlock…. Once
+  opened it stays open on that machine and on later syncs. A machine that
+  cannot open an item writes it back unchanged, so it is never taken off the
+  remote.
+
+### Fixed
+
+- A scratchpad made from the tab bar, the command palette or the new-tab key
+  before Scratchpads had been opened was always "scratchpad1" in no folder. It
+  now waits for the list and takes the next number in the default folder.
+- Developer Tools in Settings has the same 24px margins as every other page.
+
+---
+
+## [3.4.13] — 2026-12-07
+
+Every Settings page lines up with Appearance.
+
+### Changed
+
+- Settings pages keep a 24px margin on both sides, with cards running the full
+  width between. Port forwarding's cards no longer touch the edges, and AI
+  Features, the dk8s, DKGH and log pages, Code Scan, LLM Provider, Keymap, Git
+  Sync, Vault, Bin, Theme, Terminal, Fields, About and Power Features match
+  Appearance. Pages with tabs line their tab row up with the content.
+
+---
+
+## [3.4.12] — 2026-12-07
+
+Git Sync carries the rest of what Daakia keeps, shows what a sync will send
+before it goes, and can share a dk8s kit and scratchpad folders with a team.
+
+### Added
+
+- **Seven more things to sync:** scratchpads, settings and keymap, open tabs
+  and tab groups, the dk8s kit (on by default), DkGH boards, audit choices and
+  AI chats (off by default). Each card says what goes and what stays: the
+  proxy and its password, responses, project folders and local ports never
+  leave the machine, and credentials in open tabs are taken out.
+- **Before it leaves:** Check lists what the next sync will add, change and
+  remove, by group. A scratchpad, AI chat or connectivity test that looks like
+  it holds a token is held back, shown by its line and a masked preview, until
+  you choose Keep it out or Send it anyway.
+- **Lock your private folder** with the vault passphrase. A locked vault stops
+  the sync rather than writing anything in the clear.
+- **When to sync:** the Sync button with a sync on start and on close (the
+  default), only when you press Sync, auto sync a minute after auto-save
+  settles, or every 15 minutes when something changed. The old interval
+  setting becomes "after auto-save".
+- **Go back to an earlier sync:** pick a sync and the groups to restore.
+  Today's copy goes to the Bin first, so a restore can be undone.
+- **A new machine:** lists what your remote holds, with sizes and when each
+  group was last synced; tick what to bring in.
+- **Team sharing beyond workspaces:** each team remote can get your dk8s kit
+  (loggers and determinants, field readers, forward sets) and scratchpad
+  folders you pick. A scratchpad that looks like it holds a token never goes
+  to a team. "From your teams" lets you use a teammate's kit beside your own,
+  or add a copy of their folder and update it when they change it.
+- **What each remote gets:** a table of what your own remote and each team
+  remote receive.
+
+### Changed
+
+- A group switched off stops being sent from this machine; what is already on
+  your remote stays for your other machines.
+- There is always an active environment when you have one: the one you had,
+  else the last you used, else the first.
+- Environments' import and export are grouped into two submenus, as in
+  Collections. Global's menu keeps Edit and Export as JSON.
+- History's Expand all and Collapse all sit beside its menu.
+- Focus mode's Exit matches presentation mode's.
+- Git Sync, Vault, Bin, Keymap and Power Features use the same page padding
+  as Appearance, and Git Sync's cards run full width.
+
+---
+
+## [3.4.11] — 2026-12-07
+
+Focus mode, to put every other tab out of the way, and presentation mode, to
+show a request to a room.
+
+### Added
+
+- **Focus on a tab or a tab group.** Right-click a tab, or Alt+F (Alt+Shift+F
+  for its group): the strip shows only that tab or group, with a bar saying
+  how many are hidden and the way out. The sidebar, collections, history and
+  the env selector stay. A tab you open, duplicate or switch to joins the
+  focus; closing the last focused tab ends it. While focused, the bulk closes
+  (Close Others, to the right, to the left, All) are left out, since they
+  would close tabs you cannot see.
+- **Presentation mode** (Alt+Shift+P, or from the tab menu): no rail, tab
+  strip, sidebar or DevTools, and the request and response at 135%. A pill in
+  the corner, faint until you point at it, sizes the text from 115% to 175%;
+  Alt+= and Alt+- do the same.
+- **Leaving either mode:** Escape, Exit on screen, or right-click anywhere.
+  Escape closes an open menu or dialog first.
+- **Settings → Keymap → View:** the six shortcuts, rebindable, the
+  presentation text size, and "Focus also hides the sidebar" (off).
+
+### Fixed
+
+- Escape that closed a right-click menu also reached whatever was listening
+  behind it.
+- The Connectivity tab's protocol colours follow the theme.
+
+---
+
+## [3.4.10] — 2026-12-06
+
+Every pod opens on its log.
+
+### Changed
+
+- **A pod always opens on Logs.** It used to open on whichever tab that pod
+  was last left on, remembered across reloads, so a pod once left on Terminal
+  opened in a shell days later. Back still returns to the tab you came from.
+
+---
+
+## [3.4.9] — 2026-12-06
+
+A response viewer in the Connectivity tab you can make as tall as you need.
+
+### Changed
+
+- **The Connectivity response viewer can be resized.** Drag the dashed grip
+  on its bottom edge to make the Body, Source or Preview anywhere from 120 to
+  1,600 pixels tall. Source and Preview share the height, so switching
+  between them keeps it.
+
+---
+
+## [3.4.8] — 2026-12-06
+
+Connectivity tests that run in pods without Python, or from your machine when
+the pod has nothing to run them with; a Connectivity tab you can read at a
+glance, with responses in the code viewer; and Back walks your tabs again.
+
+### Added
+
+- **Connectivity runs without Python.** The test uses the first runner the
+  container has: Python, then a JDK's `java` (single-file programs, no
+  compile step), Perl, bash's `/dev/tcp`, then `nc`, with curl or wget,
+  openssl and getent or nslookup as helpers. The result says which ran —
+  "via perl + openssl + curl" — and anything the pod lacks is named before
+  the test starts ("no openssl, so it can't shake hands over TLS").
+- **Run from: This pod | My machine.** A pod with no runner at all can be
+  tested through a port-forward from your machine, to a Service or to the pod
+  itself; the switch appears by itself when the pod has nothing usable.
+  Targets outside the cluster are refused, with the reason.
+- **Responses in the code viewer.** An HTTP result shows a status pill, the
+  size, Copy and Open in a REST tab; Body and Headers open in the read-only
+  editor in the language of the Content-Type, and HTML has Source and a
+  sandboxed Preview.
+
+### Changed
+
+- **Back walks the tabs you visited in a pod again** — Doctor, then Logs,
+  then Overview — before it leaves the pod, and names the tab it goes to
+  ("Back to Doctor"). All pods (Alt+Home) is still one press home.
+- **The Connectivity tab is redesigned**: protocol cards grouped into Web,
+  Databases and Messaging, a URL bar in the method's colour, status dots on
+  every target, a verdict card in green, amber or red, and a timeline of the
+  steps with their times.
+- **The Quick Search download menu** has an icon, a colour and a line of
+  description for every choice.
+
+### Notes
+
+- Through Perl, bash or `nc`, PostgreSQL and MySQL are tested without TLS,
+  and the result says so; bash and `nc` wait a fixed three seconds for a
+  reply. busybox wget sends only GET and POST.
+
+---
+
+## [3.4.7] — 2026-12-05
+
+A Connectivity tab on every pod that can tell a database is there without
+logging in, a Back that leaves the pod in one press, downloads straight from
+Quick Search hits, and one Format control for every body.
+
+### Added
+
+- **Connectivity tab on the pod page**, next to Doctor. Targets are found for
+  you: addresses in the pod's environment (named by the variable, never its
+  value), every Service in the namespace, and the tests you ran before.
+  Check all runs them once. Besides HTTP(S), TCP and DNS it talks to
+  **PostgreSQL, MySQL/MariaDB, SQL Server, MongoDB, Redis, Kafka and
+  RabbitMQ** far enough to hear the server answer — version, login method,
+  primary or standalone — and never logs in. Each step (DNS, TCP, TLS,
+  handshake) shows its time, and the one that failed says why. The test runs
+  from inside the pod, so it goes the way the app goes. The Python tab's
+  Connectivity test now opens this tab.
+- **Quick Search: tick hits and download around them.** A checkbox on every
+  hit and every pod; right-click a hit for 200, 500, 1,000 or 2,000 lines
+  around it, a custom number of lines or minutes, or the whole log. Download…
+  does the same for everything ticked, one file per pod, overlapping windows
+  merged. Export writes the pods with a ticked hit.
+- **All pods and "where you have been"** on the pod page: All pods (Alt+Home,
+  in the Keymap under Dk8s) goes home from anywhere, and the arrow beside Back
+  lists every place you came through, newest first.
+- **Format | Single line | Wrap** on every body — REST, GraphQL query and
+  variables, gRPC message and response, SOAP envelope and response, and the
+  Send & Connect payload of WebSocket, SSE, Socket.IO and MQTT. Format and
+  Single line work for JSON (templates kept), XML and GraphQL; text that will
+  not parse is left alone, and says so. Wrap is one setting for every body.
+
+### Changed
+
+- **Back leaves the pod in one press.** Tabs inside a pod are no longer steps:
+  Back used to walk Logs, Doctor, Python, Ports before it left. Coming back to
+  a pod still lands on the tab you left it on.
+- **Dk8s command log rows keep their size.** A command with JSON arguments
+  stretched one chip across the table and squeezed Command to "kubectl…".
+  Columns now have fixed widths, What and Command truncate, a click shows the
+  whole command, and arguments keep their own case.
+
+### Fixed
+
+- **A Quick Search hit opened the Ports tab** (or whichever tab the pod was
+  last on). It opens the pod's log at the hit.
+- **Quick Search printed context lines twice** when two hits were close.
+  Context is merged as `grep -C` merges it, each line once.
+- **Recently closed listed tabs that were open**, Settings twice for example.
+  A closed tab that is open again leaves the list, and nothing is listed twice.
+- gRPC and WebSocket formatting choked on `{{templates}}` in a JSON body.
+
+---
+
+## [3.4.6] — 2026-12-05
+
+Share a workspace with more than one team: Git Sync takes your own remote and
+any number of team remotes, you tick which ones each workspace goes to, and
+one sync syncs them all. And a tab list you can search, with what you closed.
+
+### Added
+
+- **Team remotes in Git Sync.** Beside your own remote, add a team's repo by
+  its URL and branch — as many as you belong to. Each shows as a card under
+  "Remotes and teams": who is on it, what you share there and what they share
+  with you, when it last synced, and the error if it did not. Connect, Edit
+  and Leave on each; leaving deletes the local copy and takes your shared
+  workspaces off it.
+- **Choose where a workspace is shared.** Share on a workspace opens a dialog
+  with a box per remote and how many people are on it. Tick one team, several,
+  your own remote, or none; it says what changes on the next sync and how many
+  people will see it read-only. The button then reads "Shared with Platform
+  team", or "Shared with 2 teams".
+- **Sync all.** Sync now syncs your own remote and every team remote in turn,
+  and says how many of them synced; a remote that fails does
+  not stop the others. A team remote gets your profile and the workspaces
+  shared to it — never your private ones.
+- **Teammates grouped by team** in the workspace menu once you share with
+  more than one, and a chip on each of your workspaces naming where it goes.
+- **Search the tab list.** The tab list menu opens with a search box that
+  matches names, URLs and methods, and shows each tab with its protocol, its
+  host and when it was last in front. Tabs in a group are listed under the group.
+- **Recently closed** in the tab list: click one to reopen it. Both sections
+  fold, and the list can be walked with the arrow keys.
+- **Group tabs by protocol** and **Manage workspaces** at the top of the tab
+  list.
+
+### Changed
+
+- A workspace shared before this release keeps going to your own remote, as
+  it did.
+
+---
+
 ## [3.4.5] — 2026-11-21
 
 Headers bulk edit that finishes your lines like a URL bar, Add all that adds

@@ -93,7 +93,8 @@ function SectionCard({ title, icon, color, children }: {
   );
 }
 
-export function PerformanceTab() {
+/** `inset`: the page around it already pads the sides (Settings does), so only top and bottom here. */
+export function PerformanceTab({ inset = false }: { inset?: boolean } = {}) {
   const [data, setData] = useState<PerformanceData | null>(null);
   const [lastRefresh, setLastRefresh] = useState<Date | null>(null);
 
@@ -127,7 +128,7 @@ export function PerformanceTab() {
   const osPct = osTotal > 0 ? (osUsed / osTotal) * 100 : 0;
 
   return (
-    <div className="flex flex-col h-full overflow-y-auto [scrollbar-gutter:stable] p-4 gap-4">
+    <div className={`flex flex-col h-full overflow-y-auto [scrollbar-gutter:stable] ${inset ? 'py-4' : 'p-4'} gap-4`}>
       {/* Header */}
       <div className="flex items-center justify-between shrink-0">
         <div>

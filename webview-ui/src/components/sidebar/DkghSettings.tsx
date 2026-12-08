@@ -91,7 +91,7 @@ export function DkghSettings() {
   const account = env?.auth?.accounts.find(a => a.active) ?? env?.auth?.accounts[0];
 
   return (
-    <div className="flex-1 overflow-y-auto px-5 py-4 flex flex-col gap-5">
+    <div className="flex-1 overflow-y-auto px-[24px] py-4 flex flex-col gap-5">
 
       {/* ── Where gh is ─────────────────────────────────────────────────── */}
       <section className="flex flex-col gap-2">

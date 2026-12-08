@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
+import { lockMenuItems, LockedList } from '../../shared/locks/locks';
 import { TagChips } from '../../shared/tags/TagChips';
 import { tagsFromData } from '../../shared/tags/request-tags';
 import { postMsg } from '../../../vscode';
@@ -66,6 +67,17 @@ const PROTOCOL_LABEL_MAP: Record<string, string> = {
 };
 import { SidebarSkeleton } from '../../shared/display/SidebarSkeleton';
 
+/** A history entry's lock id: the same on every machine, unlike its row id (see item-locks.ts on the host). */
+function historyLockId(item: { created_at?: string; request_id?: string }): string {
+  return `${item.created_at ?? ''}|${item.request_id ?? ''}`;
+}
+
+/** What someone without the password sees of a locked entry: when it was, not where it went. */
+function historyLockLabel(item: { created_at?: string }): string {
+  const at = item.created_at ? new Date(item.created_at) : null;
+  return at && !isNaN(at.getTime()) ? `History, ${at.toLocaleString()}` : 'History entry';
+}
+
 interface HistoryItem {
   id: number;
   request_id?: string;
@@ -81,6 +93,7 @@ interface HistoryItem {
 }
 
 export function HistoryPanel({ protocol = 'rest' }: { protocol?: string }) {
+  const activeWorkspaceId = useWorkspaceStore(s => s.activeId);
   const cachedHistory = useSidebarDataStore(s => s.getHistory(protocol));
   const isLoaded = useSidebarDataStore(s => s.isHistoryLoaded(protocol));
   const setStoreHistory = useSidebarDataStore(s => s.setHistory);
@@ -226,6 +239,7 @@ export function HistoryPanel({ protocol = 'rest' }: { protocol?: string }) {
         setTimeout(() => window.postMessage({ type: 'mockRequestFromSidebar', protocol, name: item.url, method: item.method, url: item.url }, '*'), 250);
         close();
       } },
+      ...lockMenuItems('history', [{ id: historyLockId(item), label: historyLockLabel(item) }], historyLockLabel(item), close, 14),
       { id: 'sep2', label: '', separator: true },
       { id: 'delete', label: 'Delete', danger: true, shortcut: '⌫', icon: <TrashIcon size={14} style={{ color: 'var(--color-error)' }} />, onClick: () => { setDeleteConfirmId(item.id); close(); } },
     ];
@@ -235,9 +249,6 @@ export function HistoryPanel({ protocol = 'rest' }: { protocol?: string }) {
   const openHeaderMenu = (e: React.MouseEvent) => {
     const close = () => setHeaderMenu(null);
     const items: DuiContextMenuItem[] = [
-      { id: 'expand-all', label: 'Expand all', icon: <ExpandAllIcon size={14} className="text-[var(--color-info)]" />, onClick: () => { expandAllGroups(); close(); } },
-      { id: 'collapse-all', label: 'Collapse all', icon: <CollapseAllIcon size={14} className="text-[var(--color-warning)]" />, onClick: () => { collapseAllGroups(); close(); } },
-      { id: 'sep-export', label: '', separator: true },
       // Whole-history scope — export only, no "Save to Collection" (dumping every request ever
       // made into one collection isn't a meaningful action the way a single day/month's worth is).
       { id: 'export-all', label: 'Export as JSON', shortcut: 'E', icon: <DownloadIcon size={14} style={{ color: 'var(--color-warning)' }} />, onClick: () => { exportHistoryItems(history, 'all'); close(); } },
@@ -266,6 +277,8 @@ export function HistoryPanel({ protocol = 'rest' }: { protocol?: string }) {
     const items: DuiContextMenuItem[] = [
       { id: 'save', label: 'Save to Collection', shortcut: 'S', icon: <SaveIcon size={14} style={{ color: 'var(--color-primary)' }} />, onClick: () => { setBulkSaveItems(flattenGroupItems(group)); close(); } },
       { id: 'export', label: 'Export as JSON', shortcut: 'E', icon: <DownloadIcon size={14} style={{ color: 'var(--color-warning)' }} />, onClick: () => { exportHistoryItems(flattenGroupItems(group), group.label); close(); } },
+      /* One lock, one password, for the whole group. */
+      ...lockMenuItems('history', flattenGroupItems(group).map(i => ({ id: historyLockId(i), label: `History, ${group.label}` })), `History, ${group.label}`, close, 14),
     ];
     setGroupMenu({ position: { x: e.clientX, y: e.clientY }, items });
   };
@@ -570,7 +583,20 @@ export function HistoryPanel({ protocol = 'rest' }: { protocol?: string }) {
 
       {/* Actions row */}
       {history.length > 0 && (
-        <div className="flex items-center justify-end px-3 py-1.5 border-b border-[var(--color-surface-border)]">
+        <div className="flex items-center justify-end gap-1.5 px-3 py-1.5 border-b border-[var(--color-surface-border)]">
+          {/* Beside the menu, as in Collections: one click, not two. */}
+          <IconButtonView
+            icon={<ExpandAllIcon size={13} className="text-[var(--color-info)]" />}
+            size="sm"
+            tooltip="Expand all"
+            onClick={expandAllGroups}
+          />
+          <IconButtonView
+            icon={<CollapseAllIcon size={13} className="text-[var(--color-warning)]" />}
+            size="sm"
+            tooltip="Collapse all"
+            onClick={collapseAllGroups}
+          />
           <IconButtonView
             icon={<MoreVerticalIcon size={14} style={{ color: 'var(--color-text-muted)' }} />}
             size="sm"
@@ -579,6 +605,8 @@ export function HistoryPanel({ protocol = 'rest' }: { protocol?: string }) {
           />
         </div>
       )}
+
+      <LockedList kinds={['history']} workspaceId={activeWorkspaceId ?? undefined} />
 
       {/* List grouped by date */}
       <div ref={scrollRef} className="flex-1 overflow-y-auto [scrollbar-gutter:stable]">

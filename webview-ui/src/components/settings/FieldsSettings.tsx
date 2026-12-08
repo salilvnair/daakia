@@ -399,7 +399,7 @@ export function FieldsSettings() {
   ];
 
   return (
-    <div className="flex flex-col" style={{ gap: 14, padding: '18px 22px' }}>
+    <div className="flex flex-col" style={{ gap: 14, padding: '18px 24px' }}>
       <div>
         <h2 style={{ margin: 0, fontSize: 15, fontWeight: 600, color: 'var(--color-text-primary)' }}>How a line becomes fields</h2>
         <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--color-text-muted)' }}>

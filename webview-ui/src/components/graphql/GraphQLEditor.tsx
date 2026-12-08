@@ -3,7 +3,8 @@ import { useTabsStore } from '../../store/tabs-store';
 import { useUiStateStore } from '../../store/ui-state-store';
 import { AuthEditor, ScriptsEditor } from '../shared';
 import { postMsg } from '../../vscode';
-import { PlayIcon, WandIcon, PlusIcon, SparkleIcon } from '../../icons';
+import { PlayIcon, PlusIcon, SparkleIcon } from '../../icons';
+import { BodyFormatBar, useBodyWrap } from '../shared/controls/BodyFormatBar';
 import {
   EditorView,
   KeyValueTableView,
@@ -14,7 +15,6 @@ import {
   type TabItem,
 } from '@salilvnair/dui';
 import { setGraphQLSchema, setActiveGraphQLTab } from '../../services/graphql-completion';
-import { formatGraphQLQuery } from '../../services/graphql-formatter';
 import { GraphQLSubscription } from './GraphQLSubscription';
 import { ProtocolSettingsTab } from '../shared/settings/ProtocolSettingsTab';
 import { countOverrides } from '../shared/settings/execution-settings';
@@ -36,6 +36,7 @@ const ACCENT = 'var(--color-protocol-graphql)';
  */
 export function GraphQLEditor() {
   const activeTab = useTabsStore(s => s.tabs.find(t => t.id === s.activeTabId));
+  const wrap = useBodyWrap();
   const activeTabId = useTabsStore(s => s.activeTabId);
   const updateTab = useTabsStore(s => s.updateTab);
   const storedSubTab = useUiStateStore(s => s.prefs[`gql.subtab.${activeTabId}`]);
@@ -94,12 +95,6 @@ export function GraphQLEditor() {
       preRequestScript: activeTab.preRequestScript || '',
       postResponseScript: activeTab.postResponseScript || '',
     });
-  }, [activeTab, updateTab]);
-
-  const handleFormat = useCallback(() => {
-    if (!activeTab?.bodyRaw) return;
-    const formatted = formatGraphQLQuery(activeTab.bodyRaw);
-    updateTab(activeTab.id, { bodyRaw: formatted });
   }, [activeTab, updateTab]);
 
   const handleAddQueryTab = useCallback(() => {
@@ -196,13 +191,11 @@ export function GraphQLEditor() {
                 >
                   {activeTab.loading ? 'Running...' : 'Run'}
                 </ButtonView>
-                {/* Format */}
-                <IconButtonView
-                  icon={<WandIcon size={10} />}
-                  title="Prettify query"
-                  size="xs"
-                  disabled={!query.trim()}
-                  onClick={handleFormat}
+                <BodyFormatBar
+                  language="graphql"
+                  value={query}
+                  onChange={(v) => updateTab(activeTab.id, { bodyRaw: v })}
+                  accentColor={ACCENT}
                 />
                 {/* Copy query */}
                 <CopyButtonView
@@ -240,6 +233,7 @@ export function GraphQLEditor() {
                 onChange={(val) => updateTab(activeTab.id, { bodyRaw: val })}
                 language="graphql"
                 height="100%"
+                wordWrap={wrap}
                 placeholder="# Write your GraphQL query here&#10;query {&#10;  &#10;}"
               />
             </div>
@@ -248,9 +242,16 @@ export function GraphQLEditor() {
 
         {activeSubTab === 'variables' && (
           <div className="flex-1 flex flex-col min-h-0 bg-[var(--color-surface)]">
-            {/* Variables toolbar — Fuzz only */}
-            {aiEnabled('requestFuzzer') && (
-              <div className="flex items-center justify-end px-3 py-[7px] border-b border-[var(--color-surface-border)] bg-[var(--color-surface)]">
+            {/* Variables toolbar — Format, and Fuzz when AI is on */}
+            {(
+              <div className="flex items-center justify-end gap-2 px-3 py-[7px] border-b border-[var(--color-surface-border)] bg-[var(--color-surface)]">
+                <BodyFormatBar
+                  language="json"
+                  value={variablesJson}
+                  onChange={(v) => updateTab(activeTab.id, { authData: { ...activeTab.authData, gql_variables: v } })}
+                  accentColor={ACCENT}
+                />
+                {aiEnabled('requestFuzzer') && (
                 <ButtonView
                   size="xs"
                   variant="ghost"
@@ -261,10 +262,12 @@ export function GraphQLEditor() {
                 >
                   Fuzz
                 </ButtonView>
+                )}
               </div>
             )}
             <div className="flex-1 min-h-0">
               <EditorView
+                wordWrap={wrap}
                 value={variablesJson}
                 onChange={(val) => updateTab(activeTab.id, { authData: { ...activeTab.authData, gql_variables: val } })}
                 language="json"

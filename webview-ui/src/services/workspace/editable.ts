@@ -50,15 +50,15 @@ export const READ_ONLY_REASON = 'Read-only: this workspace is shared by a teamma
  */
 export const COLLECTION_EDIT_IDS: ReadonlySet<string> = new Set([
   'new-request', 'new-folder', 'rename', 'duplicate', 'delete', 'properties', 'delete-all', 'select-delete',
-  'import', 'scan-code', 'ai-organize', 'ai-extract-env',
+  'import', 'scan-code', 'ai-organize', 'ai-extract-env', 'lock',
 ]);
 
 export const ENVIRONMENT_EDIT_IDS: ReadonlySet<string> = new Set([
-  'edit', 'duplicate', 'delete', 'delete-all',
+  'edit', 'duplicate', 'delete', 'delete-all', 'lock',
   'import-postman', 'import-insomnia', 'import-json', 'import-dotenv',
 ]);
 
-export const HISTORY_EDIT_IDS: ReadonlySet<string> = new Set(['delete', 'clear-all']);
+export const HISTORY_EDIT_IDS: ReadonlySet<string> = new Set(['delete', 'clear-all', 'lock']);
 
 /** History items that write into a collection, so follow the collections flag. */
 export const HISTORY_TO_COLLECTION_IDS: ReadonlySet<string> = new Set(['save']);

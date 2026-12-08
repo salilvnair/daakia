@@ -40,6 +40,12 @@ export interface GeneralAppSettings {
   keymap: KeymapOverrides;
   /** What the New scratchpad shortcut makes — chosen beside it in Settings → Keymap. */
   newScratchpadType: 'json' | 'xml' | 'yml' | 'sql' | 'txt';
+  /** Wrap long lines in body editors — one choice for every protocol, set from the Wrap toggle beside Format. */
+  bodyWordWrap: boolean;
+  /** Presentation mode's text size, in percent — set from the pill or Settings → Keymap. */
+  presentationZoom: number;
+  /** Focus mode hides the sidebar as well as the other tabs. Off: only tabs go. */
+  focusHidesSidebar: boolean;
 }
 
 const DEFAULTS: GeneralAppSettings = {
@@ -56,6 +62,9 @@ const DEFAULTS: GeneralAppSettings = {
   proxy: { mode: 'none' },
   keymap: {},
   newScratchpadType: 'json',
+  bodyWordWrap: false,
+  presentationZoom: 135,
+  focusHidesSidebar: false,
 };
 
 interface AppSettingsState {

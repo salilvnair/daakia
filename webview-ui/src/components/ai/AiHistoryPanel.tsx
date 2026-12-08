@@ -7,6 +7,10 @@ import { useState, useEffect, useCallback } from 'react';
 import { useTabsStore, type AiMessage } from '../../store/tabs-store';
 import { TrashIcon, SparkleIcon } from '../../icons';
 import { postMsg } from '../../vscode';
+import { LockIcon } from '@salilvnair/dui';
+import { ContextMenu } from '../shared';
+import { useLockStore, isLocked } from '../../store/lock-store';
+import { LockMark, LockedList, useLocks } from '../shared/locks/locks';
 
 interface ConversationMeta {
   id: string;
@@ -61,6 +65,9 @@ function timeAgo(iso: string): string {
 }
 
 export function AiHistoryPanel({ onClose }: Props) {
+  const locks = useLockStore(st => st.locks);
+  useLocks();
+  const [menu, setMenu] = useState<{ x: number; y: number; id: string; title: string } | null>(null);
   const updateTab = useTabsStore(s => s.updateTab);
   const activeTabId = useTabsStore(s => s.activeTabId);
 
@@ -204,6 +211,25 @@ export function AiHistoryPanel({ onClose }: Props) {
 
       {/* Content */}
       <div className="flex-1 overflow-auto p-2 flex flex-col gap-3 [scrollbar-gutter:stable]">
+        <LockedList kinds={['aiChat']} />
+        {menu && (
+          <ContextMenu
+            position={{ x: menu.x, y: menu.y }}
+            items={[
+              isLocked(locks, 'aiChat', [menu.id])
+                ? { id: 'lock', label: 'Lock', icon: <LockIcon size={13} />, iconColor: 'var(--color-info)', submenu: [{ id: 'change', label: 'Change password…' }, { id: 'remove', label: 'Remove lock' }] }
+                : { id: 'lock', label: 'Lock…', icon: <LockIcon size={13} />, iconColor: 'var(--color-info)' },
+            ]}
+            onSelect={(id, subId) => {
+              if (id === 'lock') {
+                if (subId === 'remove') useLockStore.getState().removeLock('aiChat', [menu.id]);
+                else useLockStore.getState().askLock('aiChat', [{ id: menu.id, label: menu.title }], menu.title);
+              }
+              setMenu(null);
+            }}
+            onClose={() => setMenu(null)}
+          />
+        )}
         {loading && (
           <div className="flex items-center justify-center h-20">
             <span className="text-[11px]" style={{ color: 'var(--color-text-muted)' }}>Loading…</span>
@@ -233,6 +259,8 @@ export function AiHistoryPanel({ onClose }: Props) {
                 key={conv.id}
                 type="button"
                 onClick={() => handleLoad(conv.id)}
+                onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, id: conv.id, title: conv.title || 'Untitled chat' }); }}
+                data-context-menu="ai-chat"
                 disabled={loadingId === conv.id}
                 className="w-full text-left rounded-lg px-3 py-2.5 cursor-pointer transition-all border group relative"
                 style={{
@@ -247,6 +275,7 @@ export function AiHistoryPanel({ onClose }: Props) {
                     style={{ color: 'var(--color-text-primary)' }}
                   >
                     {conv.title}
+                    <LockMark kind="aiChat" id={conv.id} />
                   </p>
                   {loadingId === conv.id && (
                     <span className="text-[10px] flex-shrink-0" style={{ color: 'var(--color-protocol-ai)' }}>

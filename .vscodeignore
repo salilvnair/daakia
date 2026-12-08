@@ -4,6 +4,8 @@ src
 scripts
 cli
 webview-ui
+tmp
+rough
 **/*.map
 .gitignore
 tsconfig.json

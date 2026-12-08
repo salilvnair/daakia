@@ -139,16 +139,23 @@ function clock(at: string): string {
  * settings/devtools/AuditLogTab.tsx rather than re-guessed.
  */
 function Badge({ label, color }: { label: string; color: string }) {
+  /* Only the verb is set in capitals. The rest is a pod name, a path or a
+     JSON argument, and upper-casing those printed something that was not the
+     command: `{"ROOT":"/","PATTERN":"RULES.PY"…}`. */
+  const space = label.indexOf(' ');
+  const verb = space < 0 ? label : label.slice(0, space);
+  const rest = space < 0 ? '' : label.slice(space);
   return (
     <span
-      className="text-[9px] font-bold px-1.5 py-0.5 rounded-md uppercase tracking-wide shrink-0 whitespace-nowrap"
+      title={label}
+      className="inline-block max-w-full align-middle text-[9px] font-bold px-1.5 py-0.5 rounded-md tracking-wide whitespace-nowrap overflow-hidden text-ellipsis"
       style={{
         color,
         backgroundColor: `color-mix(in srgb, ${color} 14%, transparent)`,
         border: `1px solid color-mix(in srgb, ${color} 20%, transparent)`,
       }}
     >
-      {label}
+      <span className="uppercase">{verb}</span>{rest}
     </span>
   );
 }
@@ -213,7 +220,7 @@ export function Dk8sCommandAudit() {
   return (
     <div className="flex flex-col h-full min-h-0">
       {/* ── What this is ── */}
-      <div className="flex flex-col gap-1.5 px-5 pt-4 pb-3">
+      <div className="flex flex-col gap-1.5 px-[24px] pt-4 pb-3">
         <span className="text-[14px]" style={{ color: 'var(--color-text-primary)', fontWeight: 600 }}>
           Command Log
         </span>
@@ -301,7 +308,7 @@ export function Dk8sCommandAudit() {
       </div>
 
       {/* ── The rows ── */}
-      <div className="flex-1 overflow-y-auto [scrollbar-gutter:stable]">
+      <div className="flex-1 overflow-auto [scrollbar-gutter:stable]">
         {shown.length === 0 ? (
           <div className="flex items-center justify-center h-full text-[11px] text-[var(--color-text-muted)]">
             {rows.length === 0
@@ -313,13 +320,17 @@ export function Dk8sCommandAudit() {
                   : 'No matches'}
           </div>
         ) : (
-          <table className="w-full text-[11px]">
+          <table className="w-full min-w-[1000px] table-fixed text-[11px]">
+            {/* Fixed layout: the widths below hold whatever a row says. With the
+                automatic layout one exec carrying a JSON argument widened What
+                to the whole screen and every Command cell read "kubectl…".
+                Command takes the rest, at least 276px at the minimum width. */}
             <thead className="sticky top-0 z-10 bg-[var(--color-surface)]">
               <tr className="border-b border-[color-mix(in_srgb,var(--color-text-primary)_6%,transparent)]">
                 <th className="text-left px-3 py-2 font-medium text-[var(--color-text-muted)] w-[32px]">#</th>
-                <th className="text-left px-2 py-2 font-medium text-[var(--color-text-muted)] w-[104px]">What</th>
+                <th className="text-left px-2 py-2 font-medium text-[var(--color-text-muted)] w-[240px]">What</th>
                 <th className="text-left px-2 py-2 font-medium text-[var(--color-text-muted)]">Command</th>
-                <th className="text-left px-2 py-2 font-medium text-[var(--color-text-muted)] w-[150px]">Context / Namespace</th>
+                <th className="text-left px-2 py-2 font-medium text-[var(--color-text-muted)] w-[200px]">Context / Namespace</th>
                 <th className="text-right px-2 py-2 font-medium text-[var(--color-text-muted)] w-[72px]">Took</th>
                 <th className="text-left px-2 py-2 font-medium text-[var(--color-text-muted)] w-[76px]">Exit</th>
                 <th className="text-left px-2 py-2 font-medium text-[var(--color-text-muted)] w-[80px]">Time</th>
@@ -343,14 +354,15 @@ export function Dk8sCommandAudit() {
                       <td className="px-3 py-2 font-mono text-[10px] text-[var(--color-text-muted)]">
                         {shown.length - i}
                       </td>
-                      <td className="px-2 py-2">
+                      <td className="px-2 py-2 overflow-hidden">
                         <Badge label={row.button || 'kubectl'} color={tone} />
                       </td>
-                      <td className="px-2 py-2 font-mono text-[10.5px] truncate max-w-[1px]"
+                      <td className="px-2 py-2 font-mono text-[10.5px] truncate" title={row.action ?? ''}
                           style={{ color: 'var(--color-text-primary)' }}>
                         {row.action}
                       </td>
                       <td className="px-2 py-2 text-[10.5px] truncate"
+                          title={`${meta.context ?? ''}${meta.namespace ? ` · ${meta.namespace}` : ''}`}
                           style={{ color: 'var(--color-text-muted)' }}>
                         {meta.context ?? '—'}{meta.namespace ? ` · ${meta.namespace}` : ''}
                       </td>
@@ -375,6 +387,17 @@ export function Dk8sCommandAudit() {
                         <td colSpan={8} className="px-3 pb-3 pt-1"
                             style={{ background: `color-mix(in srgb, ${tone} 4%, transparent)` }}>
                           <div className="flex flex-col gap-2">
+                            {/* The chip above is cut to one line; here is all of it. */}
+                            <div className="flex flex-col gap-1">
+                              <span className="text-[10px] uppercase tracking-wider"
+                                    style={{ color: 'var(--color-text-muted)' }}>
+                                What
+                              </span>
+                              <span className="font-mono text-[11px] whitespace-pre-wrap break-all select-text"
+                                    style={{ color: tone }}>
+                                {row.button || 'kubectl'}
+                              </span>
+                            </div>
                             <div className="flex items-center gap-2">
                               <span className="text-[10px] uppercase tracking-wider"
                                     style={{ color: 'var(--color-text-muted)' }}>

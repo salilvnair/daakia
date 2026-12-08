@@ -13,6 +13,9 @@ import {
   type Scratchpad, type ScratchpadFolder, type ScratchpadType,
 } from '../../store/scratchpad-store';
 import { useTabsStore } from '../../store/tabs-store';
+import { useLockStore, isLocked } from '../../store/lock-store';
+import { LockMark, LockedList, useLocks } from '../shared/locks/locks';
+import { LockIcon as DuiLockIcon } from '@salilvnair/dui';
 import { useToastStore } from '../../store/toast-store';
 import { copyText } from '../../utils/clipboard';
 import {
@@ -59,6 +62,8 @@ function typeSubmenu(current?: ScratchpadType): ContextMenuItem[] {
 }
 
 export function ScratchpadsPanel() {
+  const locks = useLockStore(st => st.locks);
+  useLocks();
   const { folders, files, defaultFolderId, openFolders, loaded, lastDeleted } = useScratchpadStore();
   const activeScratchId = useTabsStore(s => {
     const t = s.tabs.find(x => x.id === s.activeTabId);
@@ -310,6 +315,7 @@ export function ScratchpadsPanel() {
         },
         { id: 'type', label: 'Change type', icon: <CodeBracketsIcon size={13} />, iconColor: 'var(--color-scratchpad)', submenu: typeSubmenu(f.type) },
         { id: 'copy', label: 'Copy contents', icon: <ClipboardIcon size={13} />, iconColor: 'var(--color-text-muted)' },
+        lockEntry([f.id]),
         { id: 'sep', label: '', separator: true },
         { id: 'delete', label: 'Delete', icon: <TrashIcon size={13} />, danger: true, shortcut: 'Del' },
       ];
@@ -326,6 +332,7 @@ export function ScratchpadsPanel() {
         id: 'default', label: isDefault ? 'Default folder' : 'Set as default',
         icon: <StarIcon size={13} filled={isDefault} />, iconColor: 'var(--color-scratchpad)', disabled: isDefault,
       },
+      lockEntry(filesIn(folder.id), files.filter(x => folderAndDescendants(folders, folder.id).includes(x.folderId)).length === 0),
       { id: 'sep2', label: '', separator: true },
       (() => {
         /* The default folder can be deleted too: it stays, and what is inside it goes. */
@@ -364,6 +371,7 @@ export function ScratchpadsPanel() {
         ? { type: 'success', message: `Copied ${scratchpadFileName(f)}` }
         : { type: 'error', message: 'The clipboard refused the copy.' }));
       else if (id === 'delete') removeFile(f);
+      else if (id === 'lock') onLock([{ id: f.id, label: scratchpadFileName(f) }], scratchpadFileName(f), subId);
       return;
     }
     const folder = folders.find(x => x.id === m.id);
@@ -373,7 +381,28 @@ export function ScratchpadsPanel() {
     else if (id === 'rename') startRenameFolder(folder);
     else if (id === 'default') store().setDefaultFolder(folder.id);
     else if (id === 'delete') deleteFolder(folder);
+    else if (id === 'lock') {
+      const inside = files.filter(x => folderAndDescendants(folders, folder.id).includes(x.folderId));
+      onLock(inside.map(x => ({ id: x.id, label: scratchpadFileName(x) })), folder.name, subId);
+    }
   };
+
+  /* Lock: a file, or every file in a folder under one password. */
+  function filesIn(folderId: string): string[] {
+    return files.filter(x => folderAndDescendants(folders, folderId).includes(x.folderId)).map(x => x.id);
+  }
+  function lockEntry(ids: string[], disabled = false): ContextMenuItem {
+    const locked = isLocked(locks, 'scratchpad', ids);
+    return locked
+      ? { id: 'lock', label: 'Lock', icon: <DuiLockIcon size={13} />, iconColor: 'var(--color-info)', disabled,
+          submenu: [{ id: 'change', label: 'Change password…' }, { id: 'remove', label: 'Remove lock' }] }
+      : { id: 'lock', label: 'Lock…', icon: <DuiLockIcon size={13} />, iconColor: 'var(--color-info)', disabled };
+  }
+  function onLock(items: { id: string; label: string }[], label: string, subId?: string) {
+    if (!items.length) return;
+    if (subId === 'remove') useLockStore.getState().removeLock('scratchpad', items.map(i => i.id));
+    else useLockStore.getState().askLock('scratchpad', items, label);
+  }
 
   /* ── drag and drop ──
      The collections tree's rules: a scratchpad or a whole folder drops onto
@@ -667,6 +696,7 @@ export function ScratchpadsPanel() {
               {isRenaming ? renameInput('file', `.${SCRATCHPAD_TYPES[p.type].ext}`) : (
                 <>
                   <span className="dk-scratch-tree__name dk-scratch-tree__name--file">{scratchpadFileName(p)}</span>
+                  <LockMark kind="scratchpad" id={p.id} />
                   <span className="dk-scratch-tree__ago">{relativeTime(p.updatedAt)}</span>
                   {!selecting && <>
                   <button
@@ -708,6 +738,7 @@ export function ScratchpadsPanel() {
             Nothing here yet. Press New, or type <b>json</b> in the command palette.
           </div>
         )}
+        <LockedList kinds={['scratchpad']} />
       </div>
 
       {undoFor && lastDeleted && (

@@ -5,7 +5,9 @@ import { useState } from 'react';
 import { ContextMenu } from '../shared';
 import { MOCK_PROTOCOL_COLORS, getMockProtocolBg } from '../../colors';
 import { RenameIcon, PlayIcon, PauseIcon, TrashIcon, ServerIcon, MoreVerticalIcon, PlusIcon } from '../../icons';
-import { IconButtonView, TextInputView } from '@salilvnair/dui';
+import { IconButtonView, TextInputView, LockIcon } from '@salilvnair/dui';
+import { useLockStore, isLocked } from '../../store/lock-store';
+import { LockMark, LockedList, useLocks } from '../shared/locks/locks';
 import type { MockServer, MockServerProtocol } from './mock-types';
 
 interface ServerListProps {
@@ -20,6 +22,8 @@ interface ServerListProps {
 }
 
 export function ServerList({ servers, activeServerId, onSelect, onNew, onRename, onToggleRunning, onDelete, onDeleteAll }: ServerListProps) {
+  const locks = useLockStore(st => st.locks);
+  useLocks();
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [entryMenu, setEntryMenu] = useState<{ x: number; y: number; server: MockServer } | null>(null);
@@ -83,7 +87,7 @@ export function ServerList({ servers, activeServerId, onSelect, onNew, onRename,
                 onClick={(e: React.MouseEvent) => e.stopPropagation()}
               />
             ) : (
-              <span className="truncate flex-1">{server.name}</span>
+              <span className="truncate flex-1 inline-flex items-center min-w-0"><span className="truncate">{server.name}</span><LockMark kind="mockServer" id={server.id} /></span>
             )}
             <span
               className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-md tracking-wider shrink-0"
@@ -104,6 +108,7 @@ export function ServerList({ servers, activeServerId, onSelect, onNew, onRename,
             </span>
           </div>
         ))}
+        <LockedList kinds={['mockServer']} />
       </div>
 
       {/* Entry context menu */}
@@ -113,10 +118,17 @@ export function ServerList({ servers, activeServerId, onSelect, onNew, onRename,
           items={[
             { id: 'rename', label: 'Rename', shortcut: 'R', icon: <RenameIcon size={14} />, iconColor: 'var(--color-ctx-rename)' },
             { id: 'toggle', label: entryMenu.server.running ? 'Stop' : 'Start', shortcut: 'S', icon: entryMenu.server.running ? <PauseIcon size={14} /> : <PlayIcon size={14} />, iconColor: entryMenu.server.running ? 'var(--color-warning)' : 'var(--color-success)' },
+            isLocked(locks, 'mockServer', [entryMenu.server.id])
+              ? { id: 'lock', label: 'Lock', icon: <LockIcon size={14} />, iconColor: 'var(--color-info)', submenu: [{ id: 'change', label: 'Change password…' }, { id: 'remove', label: 'Remove lock' }] }
+              : { id: 'lock', label: 'Lock…', icon: <LockIcon size={14} />, iconColor: 'var(--color-info)' },
             { id: 'delete', label: 'Delete', shortcut: 'Del', icon: <TrashIcon size={14} />, iconColor: 'var(--color-error)', danger: true },
           ]}
-          onSelect={(id) => {
+          onSelect={(id, subId) => {
             const server = entryMenu.server;
+            if (id === 'lock') {
+              if (subId === 'remove') useLockStore.getState().removeLock('mockServer', [server.id]);
+              else useLockStore.getState().askLock('mockServer', [{ id: server.id, label: server.name }], server.name);
+            }
             if (id === 'rename') { setRenameValue(server.name); setRenamingId(server.id); }
             else if (id === 'toggle') onToggleRunning(server.id);
             else if (id === 'delete') onDelete(server);

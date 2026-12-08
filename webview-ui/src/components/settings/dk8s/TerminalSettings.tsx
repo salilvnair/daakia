@@ -255,7 +255,7 @@ export function TerminalSettings() {
   const customNames = s.custom.map(t => t.label).join(', ');
 
   return (
-    <div className="flex flex-col gap-5 px-6 py-5">
+    <div className="flex flex-col gap-5 px-[24px] py-5">
       {/* ── Page heading, matching the sections beside it ── */}
       <div className="flex flex-col gap-2">
         <div className="flex items-center gap-2">

@@ -33,7 +33,6 @@ import { ScriptTitle, ScriptSave, ScriptMenu } from './ScriptHeader';
 import { RunSetup } from './RunSetup';
 import { AskPyAi } from './AskPyAi';
 import { GhostToggle } from './ghost-toggle';
-import { ConnTestDialog } from './ConnTest';
 import { askPyAi } from './AskPyAi';
 import { usePythonMenu } from './py-menu';
 import { PyEditor } from './PyEditor';
@@ -113,7 +112,6 @@ export function PythonTab() {
   const myDebug = debug && debug.sessionId === sessionId ? debug : undefined;
   const debugLive = !!myDebug && !myDebug.ended;
   const [tab, setTab] = useState<BottomTab>('output');
-  const [connOpen, setConnOpen] = useState(false);
   const [reveal, setReveal] = useState<{ line: number; n: number }>();
 
   const verdict = pyProbe?.verdict;
@@ -277,13 +275,13 @@ export function PythonTab() {
                     onClick: () => askPyAi(''),
                   },
                   {
-                    id: 'conn', label: 'Connectivity test…', disabled: blocked || !target,
+                    /* It has a tab of its own now, beside Doctor: this goes there. */
+                    id: 'conn', label: 'Connectivity test', disabled: !target,
                     icon: <WifiIcon size={IconSize.action} />, iconColor: 'var(--color-dk8s)',
-                    onClick: () => setConnOpen(true),
+                    onClick: () => useK8sStore.getState().setDetailTab('connectivity'),
                   },
                 ]}
               />
-              {connOpen && target && <ConnTestDialog target={target} onClose={() => setConnOpen(false)} />}
             </>
           )}
         </div>

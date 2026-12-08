@@ -26,7 +26,7 @@ import {
   getHistory, insertHistoryIfNew, findAll, upsert,
   getAllEnvironments, upsertEnvironment, deleteEnvironment, getDb,
   getAllPrompts, upsertPrompt, getAiFeatures, setAiFeatures, getSetting, setSetting,
-  findById, remove,
+  findById, remove, onDbWrite, insertTrashEntry, upsertScratchpad, upsertAiConversation,
 } from '../storage/db';
 import {
   listWorkspaces, getWorkspace, ensureWorkspace, setWorkspaceShared, deleteWorkspace, withWorkspace,
@@ -37,6 +37,16 @@ import { redactHistoryRow, REDACTED } from './sync-redact';
 import { loadSavedConfigs, saveConfigs } from '../mock/mock-server-manager';
 import { scriptsForSync, importSyncedScripts } from './py-scripts';
 import { pickDk8sPrefs, readTeamEntry, type TeamDk8sPrefs } from './dk8s-shared-prefs';
+import { exportExtras, importExtras, zeroExtras, lastHeldItems, asRestore, type ExtrasCounts, type SyncMirror, type HeldItem } from './sync-extras';
+import { groupOfPath, diffDocs, SYNC_GROUPS, GROUP_LABEL, type SyncGroup, type ItemDiff } from './sync-preview';
+import { syncCipher, type SyncCipher } from './vault';
+import {
+  seal, open as openLocked, peek as peekLocked, isStub, clearPending, clearPendingPrefix, pendingStubs, setLockOwner,
+  historyLockId, listPending, unlockWithPassword, type PendingLock,
+} from './item-locks';
+import {
+  buildTeamScratchDoc, readTeamScratchDoc, copyState, copyTeamScratchFolder, topScratchFolders,
+} from './sync-team-share';
 
 const execFile = promisify(execFileCb);
 
@@ -94,9 +104,60 @@ interface StoredGitSync {
   syncEnvironments: boolean;
   syncAiConfig: boolean;
   syncThemes: boolean;
+  /* What Daakia kept and never carried before — see sync-extras.ts. */
+  syncScratchpads: boolean;
+  syncSettings: boolean;
+  syncWorkspaces: boolean;
+  syncDk8sKit: boolean;
+  syncDkghBoards: boolean;
+  syncAuditChoices: boolean;
+  /** Off unless turned on, and never sent to a team remote. */
+  syncAiChats: boolean;
   /** Teammates' shared workspaces and Import shared, in the workspace menu. */
   showSharedInSwitcher: boolean;
+  /** More repos to share through, one per team — see "Team remotes" below. */
+  teams: TeamRemote[];
+  /** When a sync runs by itself — see "When to sync" below. */
+  syncWhen: SyncWhen;
+  /** Encrypt your private folder with the vault passphrase before it is committed. */
+  lockPrivate: boolean;
 }
+
+/**
+ * When a sync runs without anybody pressing Sync.
+ *
+ *  - `manual`: only when pressed.
+ *  - `start`: when Daakia opens, and when it closes.
+ *  - `every`: every 15 minutes while open, and only if something changed.
+ *  - `settle`: a minute after the last change. Auto-save writes as you type,
+ *    so a sync on every write would be a commit a keystroke; this waits for a
+ *    quiet minute and sends the whole burst as one.
+ */
+export type SyncWhen = 'manual' | 'start' | 'every' | 'settle';
+
+/**
+ * A team's repo, beside your own.
+ *
+ * Your own remote (`remoteUrl`) carries everything of yours. A team remote
+ * carries only your profile and the workspaces you chose to share with that
+ * team, and brings back what its other members share — so one workspace can go
+ * to the five people on one repo and the ten on another, and a private
+ * workspace never lands in a repo somebody else owns.
+ */
+export interface TeamRemote {
+  /** Folder name of its clone, and how a workspace's share targets name it. */
+  id: string;
+  name: string;
+  remoteUrl: string;
+  branch: string;
+  /** Send this team your dk8s kit: loggers and their determinants, field readers, forward sets. */
+  shareKit?: boolean;
+  /** Top-level scratchpad folders this team gets, by id. */
+  shareScratchFolders?: string[];
+}
+
+/** How a workspace's share targets name your own remote. */
+export const MAIN_REMOTE = 'main';
 
 const DEFAULT_SYNC: StoredGitSync = {
   autoSyncSeconds: 0,
@@ -108,12 +169,28 @@ const DEFAULT_SYNC: StoredGitSync = {
   syncEnvironments: true,
   syncAiConfig: true,
   syncThemes: true,
+  syncScratchpads: true,
+  syncSettings: true,
+  syncWorkspaces: true,
+  syncDk8sKit: true,
+  syncDkghBoards: false,
+  syncAuditChoices: false,
+  syncAiChats: false,
   showSharedInSwitcher: true,
+  teams: [],
+  /* The Sync button works in every mode; this adds a sync on start and on close. */
+  syncWhen: 'start',
+  lockPrivate: false,
 };
 
 function stored(): StoredGitSync {
   const saved = getSetting<Partial<StoredGitSync>>(SETTINGS_KEY);
-  if (saved) return { ...DEFAULT_SYNC, ...saved };
+  if (saved) {
+    /* Before "When to sync", an interval in seconds was the only schedule. A
+       setup that had one keeps syncing on its own, after edits settle. */
+    const syncWhen = saved.syncWhen ?? ((saved.autoSyncSeconds ?? 0) > 0 ? 'settle' : DEFAULT_SYNC.syncWhen);
+    return { ...DEFAULT_SYNC, ...saved, syncWhen };
+  }
 
   /* Nothing in the database yet: carry VS Code's values over, once. */
   const c = config();
@@ -127,7 +204,17 @@ function stored(): StoredGitSync {
     syncEnvironments: c.get<boolean>('gitSync.syncEnvironments', true),
     syncAiConfig: c.get<boolean>('gitSync.syncAiConfig', true),
     syncThemes: c.get<boolean>('gitSync.syncThemes', true),
+    syncScratchpads: DEFAULT_SYNC.syncScratchpads,
+    syncSettings: DEFAULT_SYNC.syncSettings,
+    syncWorkspaces: DEFAULT_SYNC.syncWorkspaces,
+    syncDk8sKit: DEFAULT_SYNC.syncDk8sKit,
+    syncDkghBoards: DEFAULT_SYNC.syncDkghBoards,
+    syncAuditChoices: DEFAULT_SYNC.syncAuditChoices,
+    syncAiChats: DEFAULT_SYNC.syncAiChats,
     showSharedInSwitcher: true,
+    teams: [],
+    syncWhen: (c.get<number>('gitSync.autoSyncSeconds', 0) || 0) > 0 ? 'settle' : DEFAULT_SYNC.syncWhen,
+    lockPrivate: false,
   };
   setSetting(SETTINGS_KEY, legacy);
   return legacy;
@@ -143,8 +230,14 @@ export function getAutoSyncSeconds(): number {
   return stored().autoSyncSeconds || 0;
 }
 
+/**
+ * Whether syncing runs on its own: any schedule but "Only when I press Sync",
+ * and only once there is somewhere to sync to. The default schedule is on for
+ * everyone, so without a remote this must stay false, or every edit would
+ * write a sync folder nobody set up.
+ */
 export function isGitSyncEnabled(): boolean {
-  return getAutoSyncSeconds() > 0;
+  return getSyncWhen() !== 'manual' && canSyncUnattended();
 }
 
 /** Fixed, machine-global base directory — never depends on which (if any) VS Code workspace is open. */
@@ -175,6 +268,13 @@ export interface GitSyncScope {
   environments: boolean;
   aiConfig: boolean;
   themes: boolean;
+  scratchpads: boolean;
+  settings: boolean;
+  workspaces: boolean;
+  dk8sKit: boolean;
+  dkghBoards: boolean;
+  auditChoices: boolean;
+  aiChats: boolean;
 }
 
 /** Which data categories are included in export/import — all default on. */
@@ -187,7 +287,23 @@ export function getSyncScope(): GitSyncScope {
     environments: s.syncEnvironments,
     aiConfig: s.syncAiConfig,
     themes: s.syncThemes,
+    scratchpads: s.syncScratchpads,
+    settings: s.syncSettings,
+    workspaces: s.syncWorkspaces,
+    dk8sKit: s.syncDk8sKit,
+    dkghBoards: s.syncDkghBoards,
+    auditChoices: s.syncAuditChoices,
+    aiChats: s.syncAiChats,
   };
+}
+
+export function getSyncWhen(): SyncWhen {
+  const w = stored().syncWhen;
+  return w === 'start' || w === 'every' || w === 'settle' ? w : 'manual';
+}
+
+export function isPrivateLocked(): boolean {
+  return stored().lockPrivate === true;
 }
 
 /** Merge a partial update into the stored settings. Only keys actually given change. */
@@ -197,9 +313,163 @@ export async function saveGitSyncSettings(patch: Partial<StoredGitSync>): Promis
      given, including the read-only `localPath`, and storing that would put a
      second, stale copy of a computed path in the database. */
   for (const [key, value] of Object.entries(patch) as [keyof StoredGitSync, unknown][]) {
+    /* Team remotes change through their own functions, which check them. */
+    if (key === 'teams') continue;
     if (value !== undefined && key in DEFAULT_SYNC) (next as Record<string, unknown>)[key] = value;
   }
   setSetting(SETTINGS_KEY, next);
+}
+
+// ─── Team remotes ────────────────────────────────────────────────────────────
+
+export function getTeamRemotes(): TeamRemote[] {
+  const teams = stored().teams;
+  return Array.isArray(teams) ? teams.filter(t => t && safeSegment(t.id) && typeof t.remoteUrl === 'string') : [];
+}
+
+/** Where a team remote is cloned: beside your own clone, one folder per team. */
+export function getTeamFolder(id: string): string {
+  return path.join(getSyncBaseDir(), 'teams', id);
+}
+
+/**
+ * A remote URL as git would take it, or a reason it will not do.
+ *
+ * Refused: anything starting with `-`, which git would read as an option, and
+ * `ext::`, which runs a command. SSH, https, file paths and `file://` are what
+ * people actually paste.
+ */
+function checkRemoteUrl(url: string): string | undefined {
+  const u = url.trim();
+  if (!u) return 'A remote URL is needed.';
+  if (u.startsWith('-')) return 'A remote URL cannot start with "-".';
+  if (/^ext::/i.test(u)) return 'ext:: remotes run a command and are not allowed.';
+  if (/[\r\n\0]/.test(u)) return 'A remote URL is one line.';
+  return undefined;
+}
+
+function checkBranch(branch: string): string | undefined {
+  const b = branch.trim();
+  if (!b) return undefined;
+  if (b.startsWith('-') || /[\s~^:?*[\\]|\.\.|@\{|\/\/|^\/|\/$|\.lock$/.test(b)) return `"${b}" is not a branch name git accepts.`;
+  return undefined;
+}
+
+export type TeamRemoteInput = Partial<Pick<TeamRemote, 'name' | 'remoteUrl' | 'branch'>>;
+
+/** Add a team remote. Its clone is made by `connectTeamRemote` or the next sync. */
+export function addTeamRemote(input: TeamRemoteInput): { ok: boolean; team?: TeamRemote; message: string } {
+  const remoteUrl = String(input.remoteUrl ?? '').trim();
+  const bad = checkRemoteUrl(remoteUrl) ?? checkBranch(String(input.branch ?? ''));
+  if (bad) return { ok: false, message: bad };
+  if (remoteUrl === getRemoteUrl() || getTeamRemotes().some(t => t.remoteUrl === remoteUrl)) {
+    return { ok: false, message: 'That remote is already in Git Sync.' };
+  }
+  const team: TeamRemote = {
+    id: `team-${randomUUID().slice(0, 8)}`,
+    name: String(input.name ?? '').trim() || teamNameFromUrl(remoteUrl),
+    remoteUrl,
+    branch: String(input.branch ?? '').trim() || 'main',
+  };
+  setSetting(SETTINGS_KEY, { ...stored(), teams: [...getTeamRemotes(), team] });
+  return { ok: true, team, message: `Added ${team.name}.` };
+}
+
+export function updateTeamRemote(id: string, input: TeamRemoteInput): { ok: boolean; message: string } {
+  const teams = getTeamRemotes();
+  const at = teams.findIndex(t => t.id === id);
+  if (at < 0) return { ok: false, message: 'That team remote is gone.' };
+  const next = { ...teams[at] };
+  if (input.name !== undefined) next.name = String(input.name).trim() || next.name;
+  if (input.branch !== undefined) {
+    const bad = checkBranch(String(input.branch));
+    if (bad) return { ok: false, message: bad };
+    next.branch = String(input.branch).trim() || 'main';
+  }
+  if (input.remoteUrl !== undefined) {
+    const url = String(input.remoteUrl).trim();
+    const bad = checkRemoteUrl(url);
+    if (bad) return { ok: false, message: bad };
+    if (url !== next.remoteUrl && (url === getRemoteUrl() || teams.some(t => t.remoteUrl === url))) {
+      return { ok: false, message: 'That remote is already in Git Sync.' };
+    }
+    next.remoteUrl = url;
+  }
+  teams[at] = next;
+  setSetting(SETTINGS_KEY, { ...stored(), teams });
+  return { ok: true, message: `Saved ${next.name}.` };
+}
+
+/**
+ * Leave a team remote: its clone goes, workspaces stop being shared to it, and
+ * the read-only copies that only it offered go too. Nothing is pushed — what
+ * you shared there stays in that repo until someone deletes it.
+ */
+export function removeTeamRemote(id: string): { ok: boolean; message: string } {
+  if (_syncInProgress) return { ok: false, message: 'A sync is running. Try again when it finishes.' };
+  const teams = getTeamRemotes();
+  const team = teams.find(t => t.id === id);
+  if (!team) return { ok: false, message: 'That team remote is gone.' };
+  setSetting(SETTINGS_KEY, { ...stored(), teams: teams.filter(t => t.id !== id) });
+  const targets = allShareTargets();
+  for (const [wsId, list] of Object.entries(targets)) {
+    if (list.includes(id)) setShareTargets(wsId, list.filter(t => t !== id));
+  }
+  const states = getSetting<Record<string, TeamSyncState>>(TEAM_STATE_KEY) ?? {};
+  delete states[id];
+  setSetting(TEAM_STATE_KEY, states);
+  fs.rmSync(getTeamFolder(id), { recursive: true, force: true });
+  importSharedFromTeam();
+  return { ok: true, message: `Left ${team.name}. Its clone is removed from this machine.` };
+}
+
+/** "git@github.com:org/platform-apis.git" → "platform-apis". */
+export function teamNameFromUrl(url: string): string {
+  const last = url.trim().replace(/\/+$/, '').split(/[/:]/).pop() ?? '';
+  return last.replace(/\.git$/i, '') || 'Team';
+}
+
+// ─── Who a workspace is shared with ─────────────────────────────────────────
+//
+// Per workspace, the remotes it goes to: `main` for your own, a team's id for
+// each team. Kept beside the other sync settings rather than in the workspaces
+// table — it names remotes, which are sync settings. The table's `shared`
+// column still says whether it goes anywhere, which is all the rest of the app
+// asks.
+//
+// A workspace shared before team remotes existed has no entry and `shared = 1`:
+// it went to your own remote, and still does.
+
+const SHARE_TARGETS_KEY = 'gitSyncShareTargets';
+
+function allShareTargets(): Record<string, string[]> {
+  const saved = getSetting<Record<string, unknown>>(SHARE_TARGETS_KEY) ?? {};
+  const out: Record<string, string[]> = {};
+  for (const [k, v] of Object.entries(saved)) if (Array.isArray(v)) out[k] = v.filter((x): x is string => typeof x === 'string');
+  return out;
+}
+
+export function getShareTargets(ws: Pick<WorkspaceRow, 'id' | 'shared'>): string[] {
+  /* `shared` is kept in step with the targets; a 0 there is private whatever
+     an older entry says. */
+  if (ws.shared !== 1) return [];
+  const entry = allShareTargets()[ws.id];
+  if (entry) return entry;
+  return ws.shared === 1 ? [MAIN_REMOTE] : [];
+}
+
+/**
+ * Share a workspace with exactly these remotes; none makes it private. Ids
+ * that name no remote are dropped. Returns what was kept.
+ */
+export function setShareTargets(wsId: string, targets: string[]): string[] {
+  const known = new Set([MAIN_REMOTE, ...getTeamRemotes().map(t => t.id)]);
+  const keep = [...new Set(targets)].filter(t => known.has(t));
+  const all = allShareTargets();
+  if (keep.length) all[wsId] = keep; else delete all[wsId];
+  setSetting(SHARE_TARGETS_KEY, all);
+  setWorkspaceShared(wsId, keep.length > 0);
+  return keep;
 }
 
 // ─── Layout: one folder per person ────────────────────────────────────────────
@@ -236,24 +506,108 @@ export async function saveGitSyncSettings(patch: Partial<StoredGitSync>): Promis
 
 export const USERS_DIR = 'users';
 
-function usersRoot(): string { return path.join(getSyncFolder(), USERS_DIR); }
-function userDir(id: string): string { return path.join(usersRoot(), id); }
-function privateDir(id: string): string { return path.join(userDir(id), 'private'); }
-function commonDir(id: string): string { return path.join(privateDir(id), 'common'); }
-function workspacesDir(id: string): string { return path.join(privateDir(id), 'workspaces'); }
-function sharedDir(id: string): string { return path.join(userDir(id), 'shared'); }
+/* `root` is a clone: your own by default, a team remote's when given. A team
+   clone has the same layout with no `private/` in it. */
+function usersRoot(root = getSyncFolder()): string { return path.join(root, USERS_DIR); }
+function userDir(id: string, root?: string): string { return path.join(usersRoot(root), id); }
+function privateDir(id: string, root?: string): string { return path.join(userDir(id, root), 'private'); }
+function commonDir(id: string, root?: string): string { return path.join(privateDir(id, root), 'common'); }
+function workspacesDir(id: string, root?: string): string { return path.join(privateDir(id, root), 'workspaces'); }
+function sharedDir(id: string, root?: string): string { return path.join(userDir(id, root), 'shared'); }
+
+/** Every clone teammates' workspaces can come from: yours first, then each team's. */
+function shareRoots(): { remoteId: string; root: string }[] {
+  return [
+    { remoteId: MAIN_REMOTE, root: getSyncFolder() },
+    ...getTeamRemotes().map(t => ({ remoteId: t.id, root: getTeamFolder(t.id) })),
+  ];
+}
+
+/*
+  ── The locked private folder ──
+
+  With "Lock your private folder" on, every file under someone's `private/`
+  is written as `{ kind: 'locked', data: 'enc:v1:…' }`, encrypted with a key
+  from the vault passphrase and the sync id (vault.ts, `syncCipher`). Shared
+  workspaces are never locked: a teammate has to be able to read them.
+
+  Encryption takes a fresh IV every time, so the same content would be new
+  ciphertext on every sync and every sync would commit. The export remembers
+  what each file held before it was rewritten and keeps the old ciphertext
+  when the content underneath has not changed.
+*/
+let _lockCipher: SyncCipher | undefined;
+let _prevRaw = new Map<string, string>();
+
+/** `users/<id>/private/…`, and whose. */
+function privateOwner(file: string): string | undefined {
+  const m = /[\\/]users[\\/]([^\\/]+)[\\/]private[\\/]/.exec(file);
+  return m?.[1];
+}
+
+interface LockedDoc { version: string; kind: 'locked'; data: string }
 
 function writeJson(file: string, doc: unknown): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(doc, null, 2) + '\n', 'utf8');
+  const text = JSON.stringify(doc, null, 2) + '\n';
+  if (_lockCipher && privateOwner(file) && path.basename(file) !== LOCK_MARKER) {
+    const cipher = _lockCipher;
+    const before = _prevRaw.get(file);
+    if (before) {
+      try {
+        const old = JSON.parse(before) as LockedDoc;
+        if (old.kind === 'locked' && cipher.decrypt(old.data) === text) { fs.writeFileSync(file, before, 'utf8'); return; }
+      } catch { /* not ours to reuse */ }
+    }
+    const locked: LockedDoc = { version: '1.0', kind: 'locked', data: cipher.encrypt(text) };
+    fs.writeFileSync(file, JSON.stringify(locked, null, 2) + '\n', 'utf8');
+    return;
+  }
+  fs.writeFileSync(file, text, 'utf8');
+}
+
+/** Parse a sync file's text, opening it if it is locked. Undefined when it cannot be read. */
+function parseSyncText<T>(raw: string, file: string): T | undefined {
+  try {
+    const doc = JSON.parse(raw) as T & Partial<LockedDoc>;
+    if (doc && (doc as Partial<LockedDoc>).kind === 'locked') {
+      const owner = privateOwner(file);
+      const cipher = owner ? syncCipher(owner) : undefined;
+      if (!cipher || typeof doc.data !== 'string') return undefined;
+      return JSON.parse(cipher.decrypt(doc.data)) as T;
+    }
+    return doc as T;
+  } catch {
+    return undefined;
+  }
 }
 
 function readJson<T>(file: string): T | undefined {
   try {
-    return JSON.parse(fs.readFileSync(file, 'utf8')) as T;
+    return parseSyncText<T>(fs.readFileSync(file, 'utf8'), file);
   } catch {
     return undefined;
   }
+}
+
+/** Every file under a folder, relative to it, with `/` separators. */
+function filesUnder(dir: string, base = dir): string[] {
+  let out: string[] = [];
+  let entries: fs.Dirent[] = [];
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
+  for (const e of entries) {
+    const full = path.join(dir, e.name);
+    if (e.isDirectory()) out = out.concat(filesUnder(full, base));
+    else out.push(path.relative(base, full).replace(/\\/g, '/'));
+  }
+  return out;
+}
+
+const LOCK_MARKER = 'lock.json';
+
+/** Whether your folder is locked: switched on here, or found locked by another of your machines. */
+function lockIsOn(me: SyncIdentity, root = getSyncFolder()): boolean {
+  return isPrivateLocked() || fs.existsSync(path.join(userDir(me.id, root), 'private', LOCK_MARKER));
 }
 
 function subdirs(dir: string): string[] {
@@ -394,6 +748,74 @@ function mergeEnvironments(envs: SyncEnvironment[], idOf: (id: string) => string
   return count;
 }
 
+// ─── Locked collections and folders ──────────────────────────────────────────
+//
+// A locked collection or folder leaves as a sealed stub in place of itself
+// (item-locks.ts). One still locked on this machine is put back where it was,
+// or the export would take it off the remote.
+
+function findTreeNode(nodes: unknown[], id: string): CollectionTreeNode | undefined {
+  for (const n of nodes) {
+    if (isStub(n)) continue;
+    const node = n as CollectionTreeNode;
+    if (node.id === id) return node;
+    const hit = findTreeNode(node.children ?? [], id);
+    if (hit) return hit;
+  }
+  return undefined;
+}
+
+function sealTree(nodes: CollectionTreeNode[], keep: PendingLock[] = []): CollectionTreeNode[] {
+  const walk = (n: CollectionTreeNode): unknown => {
+    const sealed = seal('collection', n.id, n.name, n);
+    return isStub(sealed) ? sealed : { ...n, children: (n.children ?? []).map(walk) };
+  };
+  const out = nodes.map(walk);
+  for (const p of keep) {
+    const parent = p.parentId ? findTreeNode(out, p.parentId) : undefined;
+    if (parent) parent.children = [...(parent.children ?? []), p.stub as unknown as CollectionTreeNode];
+    else out.push(p.stub);
+  }
+  return out as CollectionTreeNode[];
+}
+
+function openTree(nodes: unknown[], place: { source: string; workspaceId: string; protocol: string }, parentId?: string): CollectionTreeNode[] {
+  const out: CollectionTreeNode[] = [];
+  for (const raw of Array.isArray(nodes) ? nodes : []) {
+    let node = raw as CollectionTreeNode;
+    if (isStub(raw)) {
+      const opened = openLocked<CollectionTreeNode>(raw, { ...place, ...(parentId ? { parentId } : {}) });
+      if (!opened) continue;
+      node = opened;
+    }
+    if (!node || typeof node.id !== 'string') continue;
+    out.push({ ...node, children: openTree(node.children ?? [], place, node.id) });
+  }
+  return out;
+}
+
+/** A tree without what this machine cannot open, and without leaving anything to unlock. */
+function peekTree(nodes: unknown[]): CollectionTreeNode[] {
+  const out: CollectionTreeNode[] = [];
+  for (const raw of Array.isArray(nodes) ? nodes : []) {
+    const node = isStub(raw) ? peekLocked<CollectionTreeNode>(raw) : raw as CollectionTreeNode;
+    if (node && typeof node.id === 'string') out.push({ ...node, children: peekTree(node.children ?? []) });
+  }
+  return out;
+}
+
+/** Items as they came in: locked ones opened where this machine can, the rest kept for Unlock. */
+function openList<T>(items: unknown[], place: { source: string; workspaceId: string }): T[] {
+  clearPending(place.source);
+  return (Array.isArray(items) ? items : []).flatMap(raw => {
+    if (!isStub(raw)) return [raw as T];
+    const opened = openLocked<T>(raw, place);
+    return opened ? [opened] : [];
+  });
+}
+
+const stubsOf = (source: string) => pendingStubs(source).map(p => p.stub);
+
 function upsertTree(nodes: CollectionTreeNode[], protocol: string, parentId: string | null, idOf: (id: string) => string = id => id): number {
   let count = 0;
   for (const node of nodes) {
@@ -420,12 +842,30 @@ export interface SyncBundleCounts {
   themes: number;
   /** Workspaces you publish (export) or teammates' you received (import). */
   shared: number;
+  /** Scratchpads, settings, layout, dk8s kit, boards, audit choices, AI chats. */
+  extras: ExtrasCounts;
+  /** Why nothing was written, when something stopped it (a locked vault). */
+  blocked?: string;
 }
 
 const zeroCounts = (): SyncBundleCounts => ({
   workspaces: 0, collections: 0, history: 0, mockServers: 0, stateMachines: 0,
-  environments: 0, aiConfig: 0, themes: 0, shared: 0,
+  environments: 0, aiConfig: 0, themes: 0, shared: 0, extras: zeroExtras(),
 });
+
+/*
+  What the last import brought in that the open panel has to be told about
+  beyond the usual collections and history: settings, the dk8s kit (prefs),
+  tabs, scratchpads, chats — and the DkGH boards and audit choices that live
+  in the webview's own storage. Taken once by whoever refreshes the panel.
+*/
+let _incoming: { mirror?: SyncMirror; changed: boolean } = { changed: false };
+
+export function takeSyncedExtras(): { mirror?: SyncMirror; changed: boolean } {
+  const x = _incoming;
+  _incoming = { changed: false };
+  return x;
+}
 
 /** One of your workspaces, into its folder under `private/workspaces/`. */
 function exportPrivateWorkspace(ws: WorkspaceRow, dir: string, scope: GitSyncScope, counts: SyncBundleCounts): void {
@@ -440,8 +880,9 @@ function exportPrivateWorkspace(ws: WorkspaceRow, dir: string, scope: GitSyncSco
     if (scope.collections) {
       for (const protocol of SYNC_PROTOCOLS) {
         const tree = getCollectionTree(protocol);
-        if (tree.length === 0) continue;
-        writeJson(path.join(dir, `${protocol}.daakia.json`), { version: '1.0', protocol, collections: tree });
+        const keep = pendingStubs(`own:${ws.id}:collection:${protocol}`);
+        if (tree.length === 0 && keep.length === 0) continue;
+        writeJson(path.join(dir, `${protocol}.daakia.json`), { version: '1.0', protocol, collections: sealTree(tree, keep) });
         counts.collections++;
       }
     }
@@ -455,14 +896,20 @@ function exportPrivateWorkspace(ws: WorkspaceRow, dir: string, scope: GitSyncSco
       }
     }
     if (scope.environments) {
-      const environments = readEnvironments();
+      const environments = [
+        ...readEnvironments().map(e => seal('environment', e.id, e.name, e)),
+        ...stubsOf(`own:${ws.id}:environment`),
+      ];
       if (environments.length > 0) {
         writeJson(path.join(dir, 'environments.daakia.json'), { version: '1.0', kind: 'environments', environments });
         counts.environments += environments.length;
       }
     }
     if (scope.history) {
-      const entries = getHistory(100_000, 0).map(row => redactHistoryRow(row));
+      const entries = [
+        ...getHistory(100_000, 0).map(row => { const r = redactHistoryRow(row); return seal('history', historyLockId(r), '', r); }),
+        ...stubsOf(`own:${ws.id}:history`),
+      ];
       if (entries.length > 0) {
         writeJson(path.join(dir, 'history.daakia.json'), { version: '1.0', kind: 'history', entries });
         counts.history += entries.length;
@@ -487,7 +934,10 @@ function importPrivateWorkspace(dir: string, scope: GitSyncScope, counts: SyncBu
     if (scope.collections) {
       for (const protocol of SYNC_PROTOCOLS) {
         const doc = readJson<{ collections?: CollectionTreeNode[] }>(path.join(dir, `${protocol}.daakia.json`));
-        if (Array.isArray(doc?.collections)) counts.collections += upsertTree(doc.collections, protocol, null);
+        if (!Array.isArray(doc?.collections)) continue;
+        const source = `own:${meta.id}:collection:${protocol}`;
+        clearPending(source);
+        counts.collections += upsertTree(openTree(doc.collections, { source, workspaceId: meta.id, protocol }), protocol, null);
       }
     }
     if (scope.collections) {
@@ -496,11 +946,16 @@ function importPrivateWorkspace(dir: string, scope: GitSyncScope, counts: SyncBu
     }
     if (scope.environments) {
       const doc = readJson<{ environments?: SyncEnvironment[] }>(path.join(dir, 'environments.daakia.json'));
-      if (Array.isArray(doc?.environments)) counts.environments += mergeEnvironments(doc.environments);
+      if (Array.isArray(doc?.environments)) {
+        counts.environments += mergeEnvironments(openList<SyncEnvironment>(doc.environments, { source: `own:${meta.id}:environment`, workspaceId: meta.id }));
+      }
     }
     if (scope.history) {
       const doc = readJson<{ entries?: Parameters<typeof insertHistoryIfNew>[0][] }>(path.join(dir, 'history.daakia.json'));
-      for (const entry of doc?.entries ?? []) {
+      const entries = Array.isArray(doc?.entries)
+        ? openList<Parameters<typeof insertHistoryIfNew>[0]>(doc.entries, { source: `own:${meta.id}:history`, workspaceId: meta.id })
+        : [];
+      for (const entry of entries) {
         if (entry && insertHistoryIfNew(entry)) counts.history++;
       }
     }
@@ -514,7 +969,10 @@ function importPrivateWorkspace(dir: string, scope: GitSyncScope, counts: SyncBu
 
 function exportCommon(dir: string, scope: GitSyncScope, counts: SyncBundleCounts): void {
   if (scope.mockServers) {
-    const configs = loadSavedConfigs();
+    const configs = [
+      ...loadSavedConfigs().map(c => seal('mockServer', c.id, c.name, c)),
+      ...stubsOf('own:mockServer'),
+    ];
     if (configs.length > 0) {
       writeJson(path.join(dir, 'mock-servers.daakia.json'), { version: '1.0', kind: 'mock-servers', configs });
       counts.mockServers = configs.length;
@@ -563,14 +1021,17 @@ function exportCommon(dir: string, scope: GitSyncScope, counts: SyncBundleCounts
       counts.themes = app.length + terminal.length;
     }
   }
+
+  counts.extras = exportExtras(dir, scope, writeJson, path.join);
 }
 
 function importCommon(dir: string, scope: GitSyncScope, counts: SyncBundleCounts): void {
   if (scope.mockServers) {
     const mocks = readJson<{ configs?: unknown[] }>(path.join(dir, 'mock-servers.daakia.json'));
     if (Array.isArray(mocks?.configs)) {
-      saveConfigs(mocks.configs as Parameters<typeof saveConfigs>[0]);
-      counts.mockServers = mocks.configs.length;
+      const configs = openList<Parameters<typeof saveConfigs>[0][number]>(mocks.configs, { source: 'own:mockServer', workspaceId: '' });
+      saveConfigs(configs);
+      counts.mockServers = configs.length;
     }
 
     const sm = readJson<{
@@ -627,6 +1088,14 @@ function importCommon(dir: string, scope: GitSyncScope, counts: SyncBundleCounts
       }
     }
   }
+
+  const x = importExtras(dir, scope, readJson, path.join);
+  counts.extras = x;
+  const changed = x.scratchpads + x.settings + x.workspaceLayout + x.dk8sKit + x.aiChats > 0;
+  _incoming = {
+    mirror: x.mirror ?? _incoming.mirror,
+    changed: _incoming.changed || changed,
+  };
 }
 
 // ─── Shared workspaces ───────────────────────────────────────────────────────
@@ -687,15 +1156,16 @@ function keepTeamDk8sPrefs(localId: string, doc: SharedWorkspaceDoc, ownerName: 
 export function listTeamDk8sPrefs(): TeamDk8sPrefs[] {
   return findAll<unknown>(TEAM_DK8S_COLLECTION)
     .map(readTeamEntry)
-    .filter((e): e is TeamDk8sPrefs => !!e && !!getWorkspace(e.workspaceId));
+    .filter((e): e is TeamDk8sPrefs => !!e && (!!getWorkspace(e.workspaceId) || e.workspaceId.startsWith(KIT_ENTRY_PREFIX)));
 }
 
-function exportSharedWorkspace(ws: WorkspaceRow, me: SyncIdentity): void {
+function exportSharedWorkspace(ws: WorkspaceRow, me: SyncIdentity, root?: string): void {
   const doc = withWorkspace(ws.id, (): SharedWorkspaceDoc => {
     const collections: Record<string, CollectionTreeNode[]> = {};
     for (const protocol of SYNC_PROTOCOLS) {
       const tree = getCollectionTree(protocol);
-      if (tree.length > 0) collections[protocol] = tree;
+      const keep = pendingStubs(`own:${ws.id}:collection:${protocol}`);
+      if (tree.length > 0 || keep.length > 0) collections[protocol] = sealTree(tree, keep);
     }
     return {
       version: '1.0',
@@ -703,11 +1173,14 @@ function exportSharedWorkspace(ws: WorkspaceRow, me: SyncIdentity): void {
       owner: { id: me.id, name: me.name },
       workspace: { id: ws.id, name: ws.name, color: ws.color, docs: ws.docs },
       collections,
-      environments: readEnvironments(),
+      environments: [
+        ...readEnvironments().map(e => seal('environment', e.id, e.name, e)),
+        ...stubsOf(`own:${ws.id}:environment`),
+      ] as SyncEnvironment[],
       dk8s: ownDk8sPrefs(),
     };
   });
-  writeJson(path.join(sharedDir(me.id), ws.id, SHARED_FILE), doc);
+  writeJson(path.join(sharedDir(me.id, root), ws.id, SHARED_FILE), doc);
 }
 
 /**
@@ -755,10 +1228,13 @@ function importSharedWorkspace(doc: SharedWorkspaceDoc, ownerName: string): stri
       db.run('DELETE FROM collections WHERE workspace_id = ?', [localId]);
     }
     for (const [protocol, tree] of Object.entries(doc.collections ?? {})) {
-      if (SYNC_PROTOCOLS.includes(protocol) && Array.isArray(tree)) upsertTree(tree, protocol, null, idOf);
+      if (!SYNC_PROTOCOLS.includes(protocol) || !Array.isArray(tree)) continue;
+      const source = `shared:${localId}:collection:${protocol}`;
+      clearPending(source);
+      upsertTree(openTree(tree, { source, workspaceId: localId, protocol }), protocol, null, idOf);
     }
 
-    const envs = Array.isArray(doc.environments) ? doc.environments : [];
+    const envs = openList<SyncEnvironment>(Array.isArray(doc.environments) ? doc.environments : [], { source: `shared:${localId}:environment`, workspaceId: localId });
     const keep = new Set(envs.map(e => idOf(e.id)));
     for (const row of getAllEnvironments()) {
       if (!keep.has(row.id)) deleteEnvironment(row.id);
@@ -783,15 +1259,18 @@ export interface TeamMember {
   shared: { id: string; name: string; imported: boolean }[];
 }
 
-/** Everybody with a folder in the repo, and what each of them shares. */
-export function listTeam(): TeamMember[] {
+/**
+ * Everybody with a folder in a repo, and what each of them shares. Your own
+ * remote's clone unless `root` names a team's.
+ */
+export function listTeam(root?: string): TeamMember[] {
   const me = getSyncIdentity();
   const team: TeamMember[] = [];
-  for (const id of subdirs(usersRoot())) {
+  for (const id of subdirs(usersRoot(root))) {
     if (!safeSegment(id)) continue;
-    const profile = readJson<ProfileDoc>(path.join(userDir(id), 'profile.json'));
-    const shared = subdirs(sharedDir(id)).flatMap(ws => {
-      const doc = readJson<SharedWorkspaceDoc>(path.join(sharedDir(id), ws, SHARED_FILE));
+    const profile = readJson<ProfileDoc>(path.join(userDir(id, root), 'profile.json'));
+    const shared = subdirs(sharedDir(id, root)).flatMap(ws => {
+      const doc = readJson<SharedWorkspaceDoc>(path.join(sharedDir(id, root), ws, SHARED_FILE));
       return doc?.workspace?.name
         ? [{ id: ws, name: doc.workspace.name, imported: !!getWorkspace(sharedWorkspaceLocalId(id, ws)) }]
         : [];
@@ -799,6 +1278,58 @@ export function listTeam(): TeamMember[] {
     team.push({ id, name: profile?.name || id.slice(0, 8), isMe: id === me.id, shared });
   }
   return team.sort((a, b) => Number(b.isMe) - Number(a.isMe) || a.name.localeCompare(b.name));
+}
+
+/** One remote — yours or a team's — with the people on it, for the workspace menu and Settings. */
+export interface RemoteTeam {
+  /** `main` for your own remote, else the team remote's id. */
+  id: string;
+  name: string;
+  remoteUrl: string;
+  branch: string;
+  /** Cloned on this machine yet. */
+  cloned: boolean;
+  members: TeamMember[];
+  /** Your workspaces shared to it. */
+  sharedByMe: number;
+  /** Whether it gets your dk8s kit, and which scratchpad folders. Teams only. */
+  shareKit: boolean;
+  shareScratchFolders: { id: string; name: string }[];
+  lastSync?: TeamSyncState;
+}
+
+/**
+ * Every remote and who is on it. Your own is listed only once it has a URL.
+ * The members are whoever has a folder there as of the last sync.
+ */
+export function listRemoteTeams(): RemoteTeam[] {
+  const mine = listWorkspaces().filter(ws => !ws.owner_id);
+  const sharedTo = (remoteId: string) => mine.filter(ws => getShareTargets(ws).includes(remoteId)).length;
+  const states = getSetting<Record<string, TeamSyncState>>(TEAM_STATE_KEY) ?? {};
+  const folders = topScratchFolders();
+  const out: RemoteTeam[] = [];
+  if (getRemoteUrl()) {
+    out.push({
+      id: MAIN_REMOTE, name: 'Your remote', remoteUrl: getRemoteUrl(), branch: getBranch(),
+      cloned: isRepoSync(getSyncFolder()), members: listTeam(), sharedByMe: sharedTo(MAIN_REMOTE),
+      shareKit: false, shareScratchFolders: [],
+      lastSync: states[MAIN_REMOTE],
+    });
+  }
+  for (const t of getTeamRemotes()) {
+    const root = getTeamFolder(t.id);
+    out.push({
+      id: t.id, name: t.name, remoteUrl: t.remoteUrl, branch: t.branch,
+      cloned: isRepoSync(root), members: listTeam(root), sharedByMe: sharedTo(t.id),
+      shareKit: t.shareKit === true,
+      shareScratchFolders: (t.shareScratchFolders ?? []).flatMap(id => {
+        const f = folders.find(x => x.id === id);
+        return f ? [{ id: f.id, name: f.name }] : [];
+      }),
+      lastSync: states[t.id],
+    });
+  }
+  return out;
 }
 
 // ─── The whole of it ─────────────────────────────────────────────────────────
@@ -810,27 +1341,70 @@ export function listTeam(): TeamMember[] {
  * makes deletions travel: a workspace you removed, or stopped sharing, is
  * simply not written again.
  */
-export function exportFullBundle(): SyncBundleCounts {
+export function exportFullBundle(root = getSyncFolder(), scopeOverride?: GitSyncScope): SyncBundleCounts {
   const me = getSyncIdentity();
-  const scope = getSyncScope();
+  setLockOwner(me);
+  const scope = scopeOverride ?? getSyncScope();
   const counts = zeroCounts();
+  const mine = userDir(me.id, root);
+  const ownClone = root === getSyncFolder();
+
+  const locked = lockIsOn(me, root);
+  const cipher = locked ? syncCipher(me.id) : undefined;
+  if (locked && !cipher) {
+    /* Writing it in the clear would undo the lock; writing nothing is the only safe answer. */
+    counts.blocked = 'Your private folder is locked. Unlock the vault (Settings, Vault) to sync it.';
+    return counts;
+  }
 
   _exporting = true;
   try {
-    fs.rmSync(userDir(me.id), { recursive: true, force: true });
-    writeJson(path.join(userDir(me.id), 'profile.json'), { version: '1.0', kind: 'profile', id: me.id, name: me.name } satisfies ProfileDoc);
+    /*
+      What was there before the rewrite: the old ciphertext, to keep when the
+      content is the same, and the files of groups switched off here. Off
+      means "this machine stops sending it", not "delete it from the remote":
+      what was sent before stays for your other machines, and for a new one
+      to bring in.
+    */
+    const prev = new Map<string, string>();
+    const keep = new Map<string, string>();
+    for (const rel of filesUnder(mine)) {
+      const full = path.join(mine, rel);
+      let raw: string;
+      try { raw = fs.readFileSync(full, 'utf8'); } catch { continue; }
+      prev.set(full, raw);
+      const g = groupOfPath(rel);
+      if (ownClone && g && g !== 'shared' && !scope[g]) keep.set(rel, raw);
+    }
+    _prevRaw = prev;
+    _lockCipher = cipher;
 
-    const mine = listWorkspaces().filter(ws => !ws.owner_id);
-    for (const ws of mine) {
+    fs.rmSync(mine, { recursive: true, force: true });
+    writeJson(path.join(mine, 'profile.json'), { version: '1.0', kind: 'profile', id: me.id, name: me.name } satisfies ProfileDoc);
+
+    const myWorkspaces = listWorkspaces().filter(ws => !ws.owner_id);
+    for (const ws of myWorkspaces) {
       if (!safeSegment(ws.id)) continue;
-      exportPrivateWorkspace(ws, path.join(workspacesDir(me.id), ws.id), scope, counts);
-      if (ws.shared === 1) {
+      exportPrivateWorkspace(ws, path.join(workspacesDir(me.id, root), ws.id), scope, counts);
+      if (ownClone && getShareTargets(ws).includes(MAIN_REMOTE)) {
         exportSharedWorkspace(ws, me);
         counts.shared++;
       }
     }
-    exportCommon(commonDir(me.id), scope, counts);
+    exportCommon(commonDir(me.id, root), scope, counts);
+
+    for (const [rel, raw] of keep) {
+      const full = path.join(mine, rel);
+      /* Only into a workspace that still exists here, or beside the common files. */
+      if (!rel.startsWith('private/common/') && !fs.existsSync(path.dirname(full))) continue;
+      if (fs.existsSync(full)) continue;
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, raw, 'utf8');
+    }
+    if (locked) writeJson(path.join(privateDir(me.id, root), LOCK_MARKER), { version: '1.0', kind: 'lock', locked: true });
   } finally {
+    _lockCipher = undefined;
+    _prevRaw = new Map();
     // let watcher events from our own writes settle before re-enabling import
     setTimeout(() => { _exporting = false; }, 500);
   }
@@ -838,26 +1412,34 @@ export function exportFullBundle(): SyncBundleCounts {
 }
 
 /** Your own private data — written by this machine, or another one using your sync id. */
-export function importPrivateBundle(): SyncBundleCounts {
+export function importPrivateBundle(root = getSyncFolder(), scopeOverride?: GitSyncScope): SyncBundleCounts {
   const me = getSyncIdentity();
-  const scope = getSyncScope();
+  setLockOwner(me);
+  const scope = scopeOverride ?? getSyncScope();
   const counts = zeroCounts();
-  if (!fs.existsSync(privateDir(me.id))) return counts;
+  if (!fs.existsSync(privateDir(me.id, root))) return counts;
 
-  for (const ws of subdirs(workspacesDir(me.id))) {
-    importPrivateWorkspace(path.join(workspacesDir(me.id), ws), scope, counts);
+  for (const ws of subdirs(workspacesDir(me.id, root))) {
+    importPrivateWorkspace(path.join(workspacesDir(me.id, root), ws), scope, counts);
   }
-  importCommon(commonDir(me.id), scope, counts);
+  importCommon(commonDir(me.id, root), scope, counts);
   return counts;
 }
 
-/** A teammate's shared workspace file in the clone, or undefined. */
+/**
+ * A teammate's shared workspace file, from whichever clone has it — yours
+ * first, then each team's. One person sharing one workspace to two teams you
+ * are on is the same workspace twice; either copy is the whole of it.
+ */
 function readSharedDoc(ownerId: string, wsId: string): { doc: SharedWorkspaceDoc; ownerName: string } | undefined {
   if (!safeSegment(ownerId) || !safeSegment(wsId)) return undefined;
-  const doc = readJson<SharedWorkspaceDoc>(path.join(sharedDir(ownerId), wsId, SHARED_FILE));
-  if (!doc || doc.kind !== 'shared-workspace' || doc.owner?.id !== ownerId) return undefined;
-  const profile = readJson<ProfileDoc>(path.join(userDir(ownerId), 'profile.json'));
-  return { doc, ownerName: profile?.name || doc.owner.name || ownerId.slice(0, 8) };
+  for (const { root } of shareRoots()) {
+    const doc = readJson<SharedWorkspaceDoc>(path.join(sharedDir(ownerId, root), wsId, SHARED_FILE));
+    if (!doc || doc.kind !== 'shared-workspace' || doc.owner?.id !== ownerId) continue;
+    const profile = readJson<ProfileDoc>(path.join(userDir(ownerId, root), 'profile.json'));
+    return { doc, ownerName: profile?.name || doc.owner.name || ownerId.slice(0, 8) };
+  }
+  return undefined;
 }
 
 /**
@@ -869,20 +1451,247 @@ function readSharedDoc(ownerId: string, wsId: string): { doc: SharedWorkspaceDoc
  * Removing your copy is how you stop following it: nothing re-adds it.
  */
 export function importSharedFromTeam(): number {
+  setLockOwner(getSyncIdentity());
   let refreshed = 0;
   for (const ws of listWorkspaces()) {
     if (!ws.owner_id) continue;
     const prefix = `shared-${ws.owner_id}-`;
     const found = ws.id.startsWith(prefix) ? readSharedDoc(ws.owner_id, ws.id.slice(prefix.length)) : undefined;
     if (found && importSharedWorkspace(found.doc, found.ownerName)) refreshed++;
-    else { deleteWorkspace(ws.id); remove(TEAM_DK8S_COLLECTION, ws.id); }
+    else { deleteWorkspace(ws.id); remove(TEAM_DK8S_COLLECTION, ws.id); clearPendingPrefix(`shared:${ws.id}:`); }
   }
+  refreshTeamKits();
   return refreshed;
+}
+
+// ─── A dk8s kit and scratchpad folders, shared with a team ──────────────────
+//
+// Beside the workspaces you share with a team, its repo can carry your dk8s
+// kit and scratchpad folders you pick, under `users/<id>/team/`. Only to team
+// remotes: your own remote already has all of it, privately.
+//
+// A teammate's kit is followed, not merged: their loggers, determinants,
+// field readers and forward sets are shown beside yours as theirs, exactly as
+// those that come with a shared workspace are (`dk8s-shared-prefs.ts`), and
+// they change when the owner changes them. A scratchpad folder is copied
+// instead: see `sync-team-share.ts` for why.
+
+const TEAM_SHARE_DIR = 'team';
+const KIT_FILE = 'dk8s-kit.daakia.json';
+const SCRATCH_DIR = 'scratchpads';
+const KIT_ENTRY_PREFIX = 'kit-';
+const FOLLOW_KITS_KEY = 'gitSyncFollowKits';
+
+interface TeamKitDoc { version: string; kind: 'team-kit'; owner: { id: string; name: string }; prefs: Record<string, string> }
+
+function teamShareDir(id: string, root?: string): string { return path.join(userDir(id, root), TEAM_SHARE_DIR); }
+
+/** Choose what a team gets beyond the workspaces you share with it. */
+export function setTeamShares(id: string, input: { kit?: boolean; folders?: string[] }): { ok: boolean; message: string } {
+  const teams = getTeamRemotes();
+  const at = teams.findIndex(t => t.id === id);
+  if (at < 0) return { ok: false, message: 'That team remote is gone.' };
+  const next = { ...teams[at] };
+  if (input.kit !== undefined) next.shareKit = input.kit === true;
+  if (input.folders !== undefined) {
+    const known = new Set(topScratchFolders().map(f => f.id));
+    next.shareScratchFolders = [...new Set(input.folders.map(String))].filter(f => known.has(f) && safeSegment(f));
+  }
+  teams[at] = next;
+  setSetting(SETTINGS_KEY, { ...stored(), teams });
+  return { ok: true, message: `${next.name} gets it from the next sync.` };
+}
+
+function teamRoots(): { name: string; root: string }[] {
+  return getTeamRemotes().map(t => ({ name: t.name, root: getTeamFolder(t.id) }));
+}
+
+function readKit(ownerId: string): { doc: TeamKitDoc; ownerName: string } | undefined {
+  if (!safeSegment(ownerId)) return undefined;
+  for (const { root } of teamRoots()) {
+    const doc = readJson<TeamKitDoc>(path.join(teamShareDir(ownerId, root), KIT_FILE));
+    if (!doc || doc.kind !== 'team-kit' || doc.owner?.id !== ownerId) continue;
+    const profile = readJson<ProfileDoc>(path.join(userDir(ownerId, root), 'profile.json'));
+    return { doc, ownerName: profile?.name || doc.owner.name || ownerId.slice(0, 8) };
+  }
+  return undefined;
+}
+
+function followedKits(): string[] {
+  const v = getSetting<string[]>(FOLLOW_KITS_KEY);
+  return Array.isArray(v) ? v.filter(x => typeof x === 'string') : [];
+}
+
+/**
+ * Rebuild the kits you follow from the team clones. A kit its owner stopped
+ * sharing goes; one you stopped following goes.
+ */
+export function refreshTeamKits(): void {
+  const follow = new Set(followedKits());
+  for (const owner of follow) {
+    const found = readKit(owner);
+    const prefs = found ? pickDk8sPrefs(found.doc.prefs) : {};
+    if (!found || !Object.keys(prefs).length) { remove(TEAM_DK8S_COLLECTION, KIT_ENTRY_PREFIX + owner); continue; }
+    upsert<TeamDk8sPrefs>(TEAM_DK8S_COLLECTION, KIT_ENTRY_PREFIX + owner, {
+      workspaceId: KIT_ENTRY_PREFIX + owner, workspaceName: 'Dk8s kit',
+      ownerId: owner, ownerName: found.ownerName, prefs,
+    });
+  }
+  for (const row of findAll<{ workspaceId?: string; ownerId?: string }>(TEAM_DK8S_COLLECTION)) {
+    const wsId = row?.workspaceId;
+    if (typeof wsId === 'string' && wsId.startsWith(KIT_ENTRY_PREFIX) && !follow.has(wsId.slice(KIT_ENTRY_PREFIX.length))) {
+      remove(TEAM_DK8S_COLLECTION, wsId);
+    }
+  }
+}
+
+export function followTeamKit(ownerId: string, on: boolean): { ok: boolean; message: string } {
+  const found = readKit(ownerId);
+  if (on && !found) return { ok: false, message: 'That kit is no longer shared. Sync to refresh the list.' };
+  const next = new Set(followedKits());
+  if (on) next.add(ownerId); else next.delete(ownerId);
+  setSetting(FOLLOW_KITS_KEY, [...next]);
+  refreshTeamKits();
+  const who = found?.ownerName ?? 'their';
+  return { ok: true, message: on ? `Using ${who}'s dk8s kit beside your own.` : `Stopped using ${who}'s dk8s kit.` };
+}
+
+export interface TeamOffer {
+  ownerId: string;
+  ownerName: string;
+  /** The team remotes it came through. */
+  teams: string[];
+  kit?: { loggers: boolean; fields: boolean; forwardSets: boolean; following: boolean };
+  folders: { id: string; name: string; files: number; held: number; copied: boolean; changed: boolean }[];
+}
+
+/** What teammates share with you beyond workspaces, from the team clones as of the last sync. */
+export function listTeamOffers(): TeamOffer[] {
+  const me = getSyncIdentity().id;
+  const follow = new Set(followedKits());
+  const byOwner = new Map<string, TeamOffer>();
+  for (const { name, root } of teamRoots()) {
+    for (const id of subdirs(usersRoot(root))) {
+      if (id === me || !safeSegment(id)) continue;
+      const dir = teamShareDir(id, root);
+      if (!fs.existsSync(dir)) continue;
+      const profile = readJson<ProfileDoc>(path.join(userDir(id, root), 'profile.json'));
+      const offer = byOwner.get(id) ?? { ownerId: id, ownerName: profile?.name || id.slice(0, 8), teams: [], folders: [] };
+      if (!offer.teams.includes(name)) offer.teams.push(name);
+      const kit = readJson<TeamKitDoc>(path.join(dir, KIT_FILE));
+      if (!offer.kit && kit?.kind === 'team-kit' && kit.owner?.id === id) {
+        const prefs = pickDk8sPrefs(kit.prefs);
+        if (Object.keys(prefs).length) {
+          offer.kit = {
+            loggers: !!prefs['dk8s.loggers'], fields: !!prefs['dk8s.fields.custom'], forwardSets: !!prefs['dk8s.pf.sets'],
+            following: follow.has(id),
+          };
+        }
+      }
+      for (const file of fs.existsSync(path.join(dir, SCRATCH_DIR)) ? fs.readdirSync(path.join(dir, SCRATCH_DIR)) : []) {
+        const doc = readTeamScratchDoc(readJson(path.join(dir, SCRATCH_DIR, file)));
+        if (!doc || doc.owner.id !== id || offer.folders.some(f => f.id === doc.folder.id)) continue;
+        offer.folders.push({ id: doc.folder.id, name: doc.folder.name, files: doc.files.length, held: doc.held, ...copyState(doc) });
+      }
+      if (offer.kit || offer.folders.length) byOwner.set(id, offer);
+    }
+  }
+  return [...byOwner.values()].sort((a, b) => a.ownerName.localeCompare(b.ownerName));
+}
+
+/**
+ * Open a locked item with its password, then bring in everything under that
+ * lock: your own folder, teammates' workspaces, and a team folder you copied.
+ */
+export function unlockLockedItem(pendingKey: string, password: string): { ok: boolean; message: string } {
+  setLockOwner(getSyncIdentity());
+  const pending = listPending(p => p.key === pendingKey)[0];
+  const result = unlockWithPassword(pendingKey, password);
+  if (!result.ok || !result.lockId) return result;
+  const under = listPending(p => p.lockId === result.lockId);
+  if (pending && !under.some(p => p.key === pending.key)) under.push(pending);
+  /*
+    Your own items: only these, put in place. Re-importing the whole folder
+    would also bring back the last sync's copy of everything else, over what
+    you changed since.
+  */
+  for (const p of under.filter(x => x.source.startsWith('own:'))) {
+    const item = openLocked<unknown>(p.stub, { source: p.source, workspaceId: p.workspaceId, ...(p.parentId ? { parentId: p.parentId } : {}), ...(p.protocol ? { protocol: p.protocol } : {}) });
+    if (item) putBack(p, item);
+  }
+  /* A teammate's workspace is rebuilt from their file anyway; a team folder you copied is brought up to date. */
+  if (under.some(p => p.source.startsWith('shared:'))) importSharedFromTeam();
+  for (const s of new Set(under.map(p => p.source))) {
+    const m = /^team:([^:]+):(.+)$/.exec(s);
+    if (m) copyTeamFolder(m[1], m[2]);
+  }
+  return result;
+}
+
+/** One of your own items, just opened, into where it belongs. */
+function putBack(p: PendingLock, item: unknown): void {
+  const inWs = (fn: () => void) => (p.workspaceId && getWorkspace(p.workspaceId) ? withWorkspace(p.workspaceId, fn) : fn());
+  switch (p.kind) {
+    case 'collection':
+      inWs(() => { upsertTree(openTree([item], { source: p.source, workspaceId: p.workspaceId, protocol: p.protocol ?? 'rest' }, p.parentId), p.protocol ?? 'rest', p.parentId ?? null); });
+      break;
+    case 'environment':
+      inWs(() => { mergeEnvironments([item as SyncEnvironment]); });
+      break;
+    case 'history':
+      inWs(() => { insertHistoryIfNew(item as Parameters<typeof insertHistoryIfNew>[0]); });
+      break;
+    case 'mockServer': {
+      const cfg = item as ReturnType<typeof loadSavedConfigs>[number];
+      saveConfigs([...loadSavedConfigs().filter(c => c.id !== cfg.id), cfg]);
+      break;
+    }
+    case 'scratchpad': {
+      const f = item as { id: string; folderId: string; name: string; type: string; content: string; updatedAt?: string };
+      upsertScratchpad({ id: f.id, folderId: f.folderId, name: f.name, type: f.type, content: f.content, updatedAt: f.updatedAt || new Date().toISOString() });
+      break;
+    }
+    case 'aiChat': {
+      const c = item as { id: string; title: string; provider: string; model: string; messages: string; messageCount: number; tokenTotal: number };
+      upsertAiConversation({ id: c.id, title: c.title, provider: c.provider, model: c.model, messages: c.messages, message_count: c.messageCount, token_total: c.tokenTotal });
+      break;
+    }
+  }
+}
+
+/** Add, or bring up to date, your copy of a teammate's scratchpad folder. */
+export function copyTeamFolder(ownerId: string, folderId: string): { ok: boolean; message: string } {
+  setLockOwner(getSyncIdentity());
+  if (!safeSegment(ownerId) || !safeSegment(folderId)) return { ok: false, message: 'That folder is not shared.' };
+  for (const { root } of teamRoots()) {
+    const doc = readTeamScratchDoc(readJson(path.join(teamShareDir(ownerId, root), SCRATCH_DIR, `${folderId}.daakia.json`)));
+    if (!doc || doc.owner.id !== ownerId) continue;
+    const profile = readJson<ProfileDoc>(path.join(userDir(ownerId, root), 'profile.json'));
+    return copyTeamScratchFolder(doc, profile?.name || doc.owner.name || ownerId.slice(0, 8));
+  }
+  return { ok: false, message: 'That folder is no longer shared. Sync to refresh the list.' };
 }
 
 /** Shared workspaces teammates offer that you have not imported. */
 export function countSharedAvailable(): number {
-  return listTeam().filter(m => !m.isMe).reduce((n, m) => n + m.shared.filter(s => !s.imported).length, 0);
+  return listAllTeammates().reduce((n, m) => n + m.shared.filter(s => !s.imported).length, 0);
+}
+
+/**
+ * Teammates across every remote, each once, with everything they share on any
+ * of them. Someone on two of your teams is one person here.
+ */
+export function listAllTeammates(): TeamMember[] {
+  const byId = new Map<string, TeamMember>();
+  for (const { root } of shareRoots()) {
+    for (const m of listTeam(root)) {
+      if (m.isMe) continue;
+      const seen = byId.get(m.id);
+      if (!seen) { byId.set(m.id, { ...m, shared: [...m.shared] }); continue; }
+      for (const s of m.shared) if (!seen.shared.some(x => x.id === s.id)) seen.shared.push(s);
+    }
+  }
+  return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /**
@@ -940,9 +1749,10 @@ export function copyWorkspaceToMine(
     if (!found) return { ok: false, message: 'That workspace is no longer shared. Run Git Sync to refresh the list.' };
     name = found.doc.workspace.name;
     docs = found.doc.workspace.docs;
-    collections = found.doc.collections ?? {};
+    /* What is locked and not opened here does not come along. */
+    collections = Object.fromEntries(Object.entries(found.doc.collections ?? {}).map(([p, tree]) => [p, peekTree(tree)]));
     /* Their secrets arrive redacted; a copy starts them blank for you to fill. */
-    environments = (found.doc.environments ?? []).map(e => ({
+    environments = (found.doc.environments ?? []).flatMap(e => isStub(e) ? (peekLocked<SyncEnvironment>(e) ?? []) : [e]).map(e => ({
       id: e.id,
       name: e.name,
       isActive: e.isActive,
@@ -1003,8 +1813,8 @@ export function previewSharedWorkspace(ownerId: string, wsId: string): SharedWor
     workspaceId: wsId,
     name: found.doc.workspace.name,
     collections: Object.entries(found.doc.collections ?? {}).flatMap(([protocol, tree]) =>
-      (Array.isArray(tree) ? tree : []).map(c => ({ id: c.id, name: c.name, protocol, requests: count(c) }))),
-    environments: (found.doc.environments ?? []).map(e => ({
+      peekTree(Array.isArray(tree) ? tree : []).map(c => ({ id: c.id, name: c.name, protocol, requests: count(c) }))),
+    environments: (found.doc.environments ?? []).flatMap(e => isStub(e) ? (peekLocked<SyncEnvironment>(e) ?? []) : [e]).map(e => ({
       id: e.id,
       name: e.name,
       variables: e.variables.length,
@@ -1269,6 +2079,8 @@ export interface SyncResult {
   pushed: boolean;
   /** Teammates' workspaces you imported, refreshed by this sync. */
   shared: number;
+  /** How each remote went: your own (`main`) and every team's. */
+  remotes: { id: string; name: string; ok: boolean; message: string }[];
 }
 
 /** Where the last successful sync left the remote, so the next can tell if your folder moved. */
@@ -1326,75 +2138,237 @@ function isRejectedPush(err: unknown): boolean {
  * retry, with no way out from inside the app.
  */
 export async function gitSyncNow(): Promise<SyncResult> {
-  const result: SyncResult = { ok: false, message: '', committed: false, pulled: false, pushed: false, shared: 0 };
+  const result: SyncResult = { ok: false, message: '', committed: false, pulled: false, pushed: false, shared: 0, remotes: [] };
   if (_syncInProgress) return { ...result, message: 'A sync is already in progress — try again shortly.' };
 
   const folder = getSyncFolder();
   const remoteUrl = getRemoteUrl();
   const branch = getBranch();
+  const teams = getTeamRemotes();
   if (!(await isGitAvailable())) return { ...result, message: 'git was not found on PATH.' };
-  if (!isRepoSync(folder)) return { ...result, message: 'Not cloned yet — run "Initialize Repo" first.' };
-  if (!remoteUrl) return { ...result, message: 'No remote SSH URL configured.' };
+  if (!remoteUrl && !teams.length) return { ...result, message: 'No remote SSH URL configured.' };
+  /* Your own remote set but never cloned stops it as before — unless there are
+     team remotes, which sync regardless and say what your own one needs. */
+  if (remoteUrl && !isRepoSync(folder) && !teams.length) return { ...result, message: 'Not cloned yet — run "Initialize Repo" first.' };
 
   _syncInProgress = true;
   _exporting = true;
   try {
     const me = await refreshSyncIdentityName();
-    const identity = await commitIdentityArgs(folder);
-    const remoteRef = `origin/${branch}`;
+    const notes: string[] = [];
+    let allOk = true;
 
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      const remoteExists = await remoteHasBranch(folder, branch);
-      if (remoteExists) {
-        await runGit(['fetch', 'origin', branch], folder);
-        await runGit(['checkout', '-B', branch, remoteRef], folder);
-        await runGit(['reset', '--hard', remoteRef], folder);
-        await runGit(['clean', '-fdq'], folder);
-        result.pulled = true;
-        if (await myFolderMoved(folder, me, remoteRef)) importPrivateBundle();
-      }
-
-      exportFullBundle();
-      result.shared = importSharedFromTeam();
-
-      await runGit(['add', '-A'], folder);
-      const { stdout: statusOut } = await runGit(['status', '--porcelain'], folder);
-      if (statusOut.trim().length > 0) {
-        await runGit([...identity, 'commit', '-m', `Daakia: sync from ${me.name} (${new Date().toISOString()})`], folder);
-        result.committed = true;
-      }
-
-      if (!result.committed && remoteExists) {
-        /* Nothing of ours changed — there is nothing to push. */
-        result.pushed = false;
+    if (remoteUrl) {
+      if (!isRepoSync(folder)) {
+        allOk = false;
+        notes.push('Your remote: not cloned yet — run "Initialize Repo".');
       } else {
         try {
-          await runGit(['push', '-u', 'origin', branch], folder);
-          result.pushed = true;
+          const r = await syncClone(folder, branch, me, {
+            afterReset: async remoteRef => { if (await myFolderMoved(folder, me, remoteRef)) importPrivateBundle(); },
+            write: () => {
+              const c = exportFullBundle();
+              if (c.blocked) throw new Error(c.blocked);
+            },
+          });
+          if (!r) throw new Error('The remote kept changing while syncing. Try again in a moment.');
+          Object.assign(result, r);
+          const { stdout: head } = await runGit(['rev-parse', 'HEAD'], folder);
+          setSetting(STATE_KEY, { lastSyncedCommit: head.trim(), identityId: me.id } satisfies SyncState);
+          recordRemoteSync(MAIN_REMOTE, true, 'In sync');
+          result.remotes.push({ id: MAIN_REMOTE, name: 'Your remote', ok: true, message: 'In sync' });
         } catch (err) {
-          /* Someone pushed between our fetch and our push. Their change is in
-             their folder, ours in ours; fetching again and re-writing is all
-             it takes. */
-          if (isRejectedPush(err) && attempt < 3) { result.committed = false; continue; }
-          throw err;
+          allOk = false;
+          const message = describeGitError(err);
+          recordRemoteSync(MAIN_REMOTE, false, message);
+          result.remotes.push({ id: MAIN_REMOTE, name: 'Your remote', ok: false, message });
+          notes.push(`Your remote: ${message}`);
         }
       }
-
-      const { stdout: head } = await runGit(['rev-parse', 'HEAD'], folder);
-      setSetting(STATE_KEY, { lastSyncedCommit: head.trim(), identityId: me.id } satisfies SyncState);
-
-      const available = countSharedAvailable();
-      const offered = available === 0 ? ''
-        : ` ${available} shared workspace${available === 1 ? '' : 's'} from teammates to import from the workspace menu.`;
-      return { ...result, ok: true, message: `Synced as ${me.name}.${offered}` };
     }
-    return { ...result, message: 'The remote kept changing while syncing. Try again in a moment.' };
+
+    for (const team of teams) {
+      try {
+        const r = await syncTeamRemote(team, me);
+        if (r.pulled) result.pulled = true;
+        if (r.committed) result.committed = true;
+        if (r.pushed) result.pushed = true;
+        recordRemoteSync(team.id, true, 'In sync');
+        result.remotes.push({ id: team.id, name: team.name, ok: true, message: 'In sync' });
+      } catch (err) {
+        allOk = false;
+        const message = describeGitError(err);
+        recordRemoteSync(team.id, false, message);
+        result.remotes.push({ id: team.id, name: team.name, ok: false, message });
+        notes.push(`${team.name}: ${message}`);
+      }
+    }
+
+    /* Once every clone is fresh: a workspace a teammate shares on any of them. */
+    result.shared = importSharedFromTeam();
+
+    const available = countSharedAvailable();
+    const offered = available === 0 ? ''
+      : ` ${available} shared workspace${available === 1 ? '' : 's'} from teammates to import from the workspace menu.`;
+    const where = result.remotes.length > 1 ? ` to ${result.remotes.filter(r => r.ok).length} of ${result.remotes.length} remotes` : '';
+    return {
+      ...result,
+      ok: allOk,
+      message: allOk
+        ? `Synced as ${me.name}${where}.${offered}`
+        : (result.remotes.length === 1 && result.remotes[0].id === MAIN_REMOTE ? result.remotes[0].message : notes.join(' ')),
+    };
   } catch (err) {
     return { ...result, message: describeGitError(err) };
   } finally {
     _syncInProgress = false;
     setTimeout(() => { _exporting = false; }, 500);
   }
+}
+
+/**
+ * The cycle every clone goes through: take the remote as it is, write your
+ * folder, commit, push; go round again if someone pushed meanwhile. Undefined
+ * when the remote kept moving for three rounds.
+ */
+async function syncClone(
+  folder: string, branch: string, me: SyncIdentity,
+  steps: { afterReset?: (remoteRef: string) => Promise<void>; write: () => void },
+): Promise<{ committed: boolean; pulled: boolean; pushed: boolean } | undefined> {
+  const identity = await commitIdentityArgs(folder);
+  const remoteRef = `origin/${branch}`;
+  const r = { committed: false, pulled: false, pushed: false };
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const remoteExists = await remoteHasBranch(folder, branch);
+    if (remoteExists) {
+      await runGit(['fetch', 'origin', branch], folder);
+      await runGit(['checkout', '-B', branch, remoteRef], folder);
+      await runGit(['reset', '--hard', remoteRef], folder);
+      await runGit(['clean', '-fdq'], folder);
+      r.pulled = true;
+      await steps.afterReset?.(remoteRef);
+    }
+
+    steps.write();
+
+    await runGit(['add', '-A'], folder);
+    const { stdout: statusOut } = await runGit(['status', '--porcelain'], folder);
+    if (statusOut.trim().length > 0) {
+      await runGit([...identity, 'commit', '-m', `Daakia: sync from ${me.name} (${new Date().toISOString()})`], folder);
+      r.committed = true;
+    }
+
+    if (!r.committed && remoteExists) {
+      /* Nothing of ours changed — there is nothing to push. */
+      r.pushed = false;
+    } else {
+      try {
+        await runGit(['push', '-u', 'origin', branch], folder);
+        r.pushed = true;
+      } catch (err) {
+        /* Someone pushed between our fetch and our push. Their change is in
+           their folder, ours in ours; fetching again and re-writing is all
+           it takes. */
+        if (isRejectedPush(err) && attempt < 3) { r.committed = false; continue; }
+        throw err;
+      }
+    }
+    return r;
+  }
+  return undefined;
+}
+
+/**
+ * What goes to a team remote: your profile, and the workspaces you share with
+ * that team. Your folder there is rewritten whole each time, so a workspace
+ * you stop sharing with the team, or delete, leaves it on the next sync.
+ * Nothing private is ever written to a team's clone.
+ */
+function exportTeamBundle(team: TeamRemote, me: SyncIdentity): number {
+  setLockOwner(me);
+  const root = getTeamFolder(team.id);
+  fs.rmSync(userDir(me.id, root), { recursive: true, force: true });
+  writeJson(path.join(userDir(me.id, root), 'profile.json'), { version: '1.0', kind: 'profile', id: me.id, name: me.name } satisfies ProfileDoc);
+  let n = 0;
+  for (const ws of listWorkspaces().filter(w => !w.owner_id && safeSegment(w.id))) {
+    if (!getShareTargets(ws).includes(team.id)) continue;
+    exportSharedWorkspace(ws, me, root);
+    n++;
+  }
+  const owner = { id: me.id, name: me.name };
+  if (team.shareKit) {
+    const prefs = ownDk8sPrefs();
+    if (Object.keys(prefs).length) writeJson(path.join(teamShareDir(me.id, root), KIT_FILE), { version: '1.0', kind: 'team-kit', owner, prefs } satisfies TeamKitDoc);
+  }
+  for (const id of team.shareScratchFolders ?? []) {
+    if (!safeSegment(id)) continue;
+    const doc = buildTeamScratchDoc(id, owner);
+    if (doc) writeJson(path.join(teamShareDir(me.id, root), SCRATCH_DIR, `${id}.daakia.json`), doc);
+  }
+  return n;
+}
+
+/** Clone a team remote if it is not cloned yet, and stand on its branch. */
+async function ensureTeamClone(team: TeamRemote): Promise<string> {
+  const root = getTeamFolder(team.id);
+  const bad = checkRemoteUrl(team.remoteUrl);
+  if (bad) throw new Error(bad);
+  if (!isRepoSync(root)) {
+    fs.mkdirSync(path.dirname(root), { recursive: true });
+    fs.rmSync(root, { recursive: true, force: true });
+    await runGit(['clone', '--', team.remoteUrl, root], path.dirname(root));
+  } else {
+    try {
+      await runGit(['remote', 'set-url', 'origin', team.remoteUrl], root);
+    } catch {
+      await runGit(['remote', 'add', 'origin', team.remoteUrl], root);
+    }
+  }
+  try {
+    await runGit(['checkout', team.branch], root);
+  } catch {
+    try { await runGit(['checkout', '-b', team.branch], root); } catch { /* an empty clone: the first push makes it */ }
+  }
+  return root;
+}
+
+async function syncTeamRemote(team: TeamRemote, me: SyncIdentity): Promise<{ committed: boolean; pulled: boolean; pushed: boolean }> {
+  const root = await ensureTeamClone(team);
+  const r = await syncClone(root, team.branch, me, { write: () => { exportTeamBundle(team, me); } });
+  if (!r) throw new Error('The remote kept changing while syncing. Try again in a moment.');
+  return r;
+}
+
+/** Clone a team remote now, so Settings can say whether the URL works before the next sync. */
+export async function connectTeamRemote(id: string): Promise<{ ok: boolean; message: string }> {
+  if (_syncInProgress) return { ok: false, message: 'A sync is already in progress — try again shortly.' };
+  const team = getTeamRemotes().find(t => t.id === id);
+  if (!team) return { ok: false, message: 'That team remote is gone.' };
+  if (!(await isGitAvailable())) return { ok: false, message: 'git was not found on PATH.' };
+  _syncInProgress = true;
+  try {
+    await ensureTeamClone(team);
+    const people = listTeam(getTeamFolder(id)).length;
+    const message = people ? `Connected. ${people} ${people === 1 ? 'person is' : 'people are'} on ${team.name}.` : `Connected to ${team.name}. Nobody has synced to it yet.`;
+    recordRemoteSync(id, true, 'Connected');
+    return { ok: true, message };
+  } catch (err) {
+    const message = describeGitError(err);
+    recordRemoteSync(id, false, message);
+    return { ok: false, message };
+  } finally {
+    _syncInProgress = false;
+  }
+}
+
+/** How each remote's last sync went, for its card in Settings. */
+const TEAM_STATE_KEY = 'gitSyncRemoteState';
+export interface TeamSyncState { at: string; ok: boolean; message: string }
+
+function recordRemoteSync(id: string, ok: boolean, message: string): void {
+  const states = getSetting<Record<string, TeamSyncState>>(TEAM_STATE_KEY) ?? {};
+  states[id] = { at: new Date().toISOString(), ok, message };
+  setSetting(TEAM_STATE_KEY, states);
 }
 
 /** Strip execFile's verbose Error wrapper down to the actual git stderr, which is what's useful to show. */
@@ -1405,30 +2379,380 @@ function describeGitError(err: unknown): string {
   return anyErr.message || 'Unknown git error';
 }
 
-// ─── Auto-sync timer ────────────────────────────────────────────────────────────
-//
-// Interval-driven (not debounced) — every `gitSync.autoSyncSeconds` seconds,
-// runs a full gitSyncNow(). Owned by the MainPanel instance so it only runs
-// while a Daakia panel is actually open, and is restarted whenever settings
-// change (interval, remote, branch, scope).
+// ─── Before it leaves, going back, and a new machine ─────────────────────────
 
-/** Starts (or restarts) the auto-sync interval. Skips a tick entirely (no callback, no attempt)
- * if the previous cycle is still running — never overlaps two sync cycles. Calls `onTick` after
- * every attempt that actually ran, whether it succeeded or not, so the caller can broadcast fresh
- * data / update "last synced" in the UI. */
-export function startAutoSyncTimer(onTick: (result: Awaited<ReturnType<typeof gitSyncNow>>) => void): void {
+/** git with room for a large history file on stdout. */
+async function runGitBig(args: string[], cwd: string): Promise<string> {
+  return (await execFile('git', args, { cwd, timeout: 60_000, maxBuffer: 512 * 1024 * 1024 })).stdout;
+}
+
+/** The setting that switches a group on or off, by group. */
+function scopeKey(g: SyncGroup): keyof StoredGitSync {
+  return `sync${g[0].toUpperCase()}${g.slice(1)}` as keyof StoredGitSync;
+}
+
+function scopeOnly(groups: SyncGroup[]): GitSyncScope {
+  const out = {} as GitSyncScope;
+  for (const g of SYNC_GROUPS) out[g] = groups.includes(g);
+  return out;
+}
+
+export interface SyncPreviewGroup { group: string; label: string; add: number; mod: number; del: number }
+export interface SyncPreview {
+  ok: boolean;
+  message?: string;
+  groups: SyncPreviewGroup[];
+  /** Changes in all, items not files. */
+  total: number;
+  /** What was left out because it looks like a credential, or that you decided about. */
+  held: HeldItem[];
+}
+
+/**
+ * What the next sync will send: every changed item, by group, against the last
+ * sync, and anything held back as a possible secret.
+ *
+ * Writes your folder in the clone (as Export Only does) and compares it with
+ * the last commit there. The next sync starts from the remote and writes the
+ * folder again anyway, so nothing here can be left half-done.
+ */
+export async function previewSync(): Promise<SyncPreview> {
+  const empty: SyncPreview = { ok: false, groups: [], total: 0, held: [] };
+  if (_syncInProgress) return { ...empty, message: 'A sync is running.' };
+  const folder = getSyncFolder();
+  if (!getRemoteUrl() || !isRepoSync(folder)) return { ...empty, message: 'Set up your remote first.' };
+
+  _syncInProgress = true;
+  try {
+    const me = getSyncIdentity();
+    const written = exportFullBundle();
+    if (written.blocked) return { ...empty, message: written.blocked };
+
+    const rel = `${USERS_DIR}/${me.id}`;
+    const mine = userDir(me.id);
+    const now = new Set(filesUnder(mine));
+    let before: string[] = [];
+    try {
+      before = (await runGit(['ls-tree', '-r', '--name-only', 'HEAD', '--', rel], folder)).stdout
+        .split('\n').map(f => f.trim()).filter(Boolean).map(f => f.slice(rel.length + 1));
+    } catch { /* no commits yet: everything is new */ }
+
+    const tally = new Map<string, ItemDiff>();
+    for (const f of new Set([...now, ...before])) {
+      const g = groupOfPath(f);
+      if (!g) continue;
+      let old: unknown;
+      if (before.includes(f)) {
+        try { old = parseSyncText(await runGitBig(['show', `HEAD:${rel}/${f}`], folder), path.join(mine, f)); } catch { /* unreadable: counts as new */ }
+      }
+      const cur = now.has(f) ? readJson<unknown>(path.join(mine, f)) : undefined;
+      const d = diffDocs(old, cur);
+      const t = tally.get(g) ?? { add: 0, mod: 0, del: 0 };
+      tally.set(g, { add: t.add + d.add, mod: t.mod + d.mod, del: t.del + d.del });
+    }
+    const order = [...SYNC_GROUPS, 'shared'] as string[];
+    const groups = [...tally.entries()]
+      .filter(([, d]) => d.add + d.mod + d.del > 0)
+      .sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]))
+      .map(([group, d]) => ({ group, label: GROUP_LABEL[group as SyncGroup], ...d }));
+    return { ok: true, groups, total: groups.reduce((n, g) => n + g.add + g.mod + g.del, 0), held: lastHeldItems() };
+  } catch (err) {
+    return { ...empty, message: describeGitError(err) };
+  } finally {
+    _syncInProgress = false;
+  }
+}
+
+export interface SyncLogEntry { sha: string; at: string; files: number; groups: { group: string; label: string }[] }
+
+/** Your syncs, newest first: when, and which groups each one changed. */
+export async function syncLog(limit = 20): Promise<SyncLogEntry[]> {
+  const folder = getSyncFolder();
+  if (_syncInProgress || !isRepoSync(folder)) return [];
+  const me = getSyncIdentity();
+  const rel = `${USERS_DIR}/${me.id}/private`;
+  try {
+    const out = await runGitBig(['log', `-n${limit}`, '--format=%x1e%H%x1f%cI', '--name-only', '--', rel], folder);
+    return out.split('\x1e').map(r => r.trim()).filter(Boolean).map(r => {
+      const [head, ...names] = r.split('\n');
+      const [sha, at] = head.split('\x1f');
+      const files = names.map(n => n.trim()).filter(Boolean);
+      const seen = new Set<string>();
+      for (const f of files) {
+        const g = groupOfPath(f.slice(`${USERS_DIR}/${me.id}/`.length));
+        if (g && g !== 'shared') seen.add(g);
+      }
+      const groups = SYNC_GROUPS.filter(g => seen.has(g)).map(g => ({ group: g, label: GROUP_LABEL[g] }));
+      return { sha, at, files: files.length, groups };
+    });
+  } catch {
+    return [];
+  }
+}
+
+/** Your private files as one commit had them, written under `into` in the same layout. */
+async function checkoutPrivateAt(sha: string, groups: SyncGroup[], into: string): Promise<number> {
+  const folder = getSyncFolder();
+  const me = getSyncIdentity();
+  const rel = `${USERS_DIR}/${me.id}`;
+  const names = (await runGit(['ls-tree', '-r', '--name-only', sha, '--', `${rel}/private`], folder)).stdout
+    .split('\n').map(f => f.trim()).filter(Boolean);
+  let n = 0;
+  for (const name of names) {
+    const sub = name.slice(rel.length + 1);
+    const base = path.basename(sub);
+    const g = groupOfPath(sub);
+    /* workspace.json too: without it a workspace's files cannot be read back. */
+    if (!(g && g !== 'shared' && groups.includes(g)) && base !== 'workspace.json' && base !== LOCK_MARKER) continue;
+    const target = path.join(userDir(me.id, into), sub);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, await runGitBig(['show', `${sha}:${name}`], folder), 'utf8');
+    if (g) n++;
+  }
+  return n;
+}
+
+/** Every file of yours under a root, as text, keyed by its path inside your folder. */
+function readFolderFiles(rootDir: string): Record<string, string> {
+  const me = getSyncIdentity();
+  const mine = userDir(me.id, rootDir);
+  const out: Record<string, string> = {};
+  for (const rel of filesUnder(mine)) {
+    try { out[rel] = fs.readFileSync(path.join(mine, rel), 'utf8'); } catch { /* skip */ }
+  }
+  return out;
+}
+
+/** Put files read by `readFolderFiles` back under a root and import the given groups from there. */
+export function importSnapshotFiles(files: Record<string, string>, groups: SyncGroup[]): SyncBundleCounts {
+  const me = getSyncIdentity();
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'daakia-sync-'));
+  try {
+    for (const [rel, raw] of Object.entries(files)) {
+      if (rel.split('/').some(seg => seg === '..' || seg === '')) continue;
+      const target = path.join(userDir(me.id, tmp), rel);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, raw, 'utf8');
+    }
+    return asRestore(() => importPrivateBundle(tmp, scopeOnly(groups)));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Bring back the given groups as one of your syncs had them.
+ *
+ * Today's copy of those groups goes into the Bin first, as one entry, so the
+ * restore can itself be undone. What comes back is merged in the way any sync
+ * brings data in: items from then replace today's versions of the same items,
+ * and anything made since stays.
+ */
+export async function restoreFromSync(sha: string, groups: SyncGroup[]): Promise<{ ok: boolean; message: string }> {
+  if (!/^[0-9a-f]{7,40}$/i.test(sha)) return { ok: false, message: 'That is not a sync from this repo.' };
+  const chosen = groups.filter(g => (SYNC_GROUPS as readonly string[]).includes(g));
+  if (!chosen.length) return { ok: false, message: 'Choose at least one group to restore.' };
+  if (_syncInProgress) return { ok: false, message: 'A sync is running. Try again when it finishes.' };
+  if (!isRepoSync(getSyncFolder())) return { ok: false, message: 'Set up your remote first.' };
+
+  _syncInProgress = true;
+  const then = fs.mkdtempSync(path.join(os.tmpdir(), 'daakia-restore-'));
+  const today = fs.mkdtempSync(path.join(os.tmpdir(), 'daakia-today-'));
+  try {
+    const at = (await runGit(['show', '-s', '--format=%cI', sha], getSyncFolder())).stdout.trim();
+    const n = await checkoutPrivateAt(sha, chosen, then);
+    if (!n) return { ok: false, message: 'That sync has none of those groups in it.' };
+
+    const kept = exportFullBundle(today, scopeOnly(chosen));
+    if (kept.blocked) return { ok: false, message: kept.blocked };
+    const when = new Date(at).toLocaleString();
+    insertTrashEntry('sync_snapshot', randomUUID(), `${chosen.map(g => GROUP_LABEL[g]).join(', ')}, before restoring the ${when} sync`,
+      { groups: chosen, files: readFolderFiles(today) });
+
+    asRestore(() => importPrivateBundle(then, scopeOnly(chosen)));
+    return { ok: true, message: `Restored ${chosen.map(g => GROUP_LABEL[g]).join(', ')} from the ${when} sync. Today's copy is in the Bin.` };
+  } catch (err) {
+    return { ok: false, message: describeGitError(err) };
+  } finally {
+    fs.rmSync(then, { recursive: true, force: true });
+    fs.rmSync(today, { recursive: true, force: true });
+    _syncInProgress = false;
+  }
+}
+
+export interface InventoryGroup { group: SyncGroup; label: string; bytes: number; files: number; lastSyncedAt: string | null; on: boolean }
+export interface RemoteInventory {
+  ok: boolean;
+  message?: string;
+  /** This machine has never synced as this id: what is there came from another machine. */
+  fresh: boolean;
+  groups: InventoryGroup[];
+}
+
+/**
+ * What your folder on the remote holds, by group, with sizes and when each was
+ * last synced — for a new machine to choose what to bring in. Takes the clone
+ * to the remote first; nothing is imported.
+ */
+export async function remoteInventory(): Promise<RemoteInventory> {
+  const folder = getSyncFolder();
+  const empty: RemoteInventory = { ok: false, fresh: false, groups: [] };
+  if (_syncInProgress) return { ...empty, message: 'A sync is running.' };
+  if (!getRemoteUrl() || !isRepoSync(folder)) return { ...empty, message: 'Set up your remote first.' };
+
+  _syncInProgress = true;
+  try {
+    const me = getSyncIdentity();
+    const branch = getBranch();
+    if (await remoteHasBranch(folder, branch)) {
+      await runGit(['fetch', 'origin', branch], folder);
+      await runGit(['checkout', '-B', branch, `origin/${branch}`], folder);
+      await runGit(['reset', '--hard', `origin/${branch}`], folder);
+      await runGit(['clean', '-fdq'], folder);
+    }
+    const state = getSetting<SyncState>(STATE_KEY) ?? {};
+    const fresh = !state.lastSyncedCommit || state.identityId !== me.id;
+    const scope = getSyncScope();
+    const byGroup = new Map<SyncGroup, { bytes: number; files: string[] }>();
+    const mine = userDir(me.id);
+    for (const rel of filesUnder(path.join(mine, 'private')).map(f => `private/${f}`)) {
+      const g = groupOfPath(rel);
+      if (!g || g === 'shared') continue;
+      let bytes = 0;
+      try { bytes = fs.statSync(path.join(mine, rel)).size; } catch { /* gone */ }
+      const e = byGroup.get(g) ?? { bytes: 0, files: [] };
+      e.bytes += bytes; e.files.push(`${USERS_DIR}/${me.id}/${rel}`);
+      byGroup.set(g, e);
+    }
+    const groups: InventoryGroup[] = [];
+    for (const g of SYNC_GROUPS) {
+      const e = byGroup.get(g);
+      if (!e) continue;
+      let lastSyncedAt: string | null = null;
+      try { lastSyncedAt = (await runGit(['log', '-1', '--format=%cI', '--', ...e.files], folder)).stdout.trim() || null; } catch { /* never committed */ }
+      groups.push({ group: g, label: GROUP_LABEL[g], bytes: e.bytes, files: e.files.length, lastSyncedAt, on: scope[g] });
+    }
+    return { ok: true, fresh, groups };
+  } catch (err) {
+    return { ...empty, message: describeGitError(err) };
+  } finally {
+    _syncInProgress = false;
+  }
+}
+
+/**
+ * Bring in the ticked groups and leave the rest on the remote: the ticked ones
+ * are switched on here, the others off — and a group that is off is neither
+ * read nor written over, so it stays as your other machine left it until you
+ * turn it on.
+ */
+export async function bringIn(groups: SyncGroup[]): Promise<SyncResult> {
+  const patch: Partial<StoredGitSync> = {};
+  for (const g of SYNC_GROUPS) (patch as Record<string, boolean>)[scopeKey(g)] = groups.includes(g);
+  await saveGitSyncSettings(patch);
+  return gitSyncNow();
+}
+
+/** How many of your workspaces each remote is sent, for "What each remote gets". */
+export function shareCounts(): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const ws of listWorkspaces().filter(w => !w.owner_id)) {
+    for (const target of getShareTargets(ws)) counts[target] = (counts[target] ?? 0) + 1;
+  }
+  return counts;
+}
+
+// ─── When to sync ───────────────────────────────────────────────────────────
+//
+// What "something changed" means: any write to the database that is not the
+// sync's own. Every mutation in db.ts passes one place (`onDbWrite`), so the
+// schedule hears about a saved request, an auto-saved tab, an environment, a
+// scratchpad and a sent request (history) alike, without a list of message
+// types to keep up to date. A sync's own imports write too; those happen while
+// `_syncInProgress` is set and are not counted, or every sync would schedule
+// the next one.
+//
+// Owned by whoever has Daakia open — the VS Code panel, or the browser
+// build's server — and restarted whenever the settings change.
+
+const EVERY_MS = 15 * 60_000;
+const SETTLE_MS = 60_000;
+let _changedSinceSync = false;
+let _settleTimer: ReturnType<typeof setTimeout> | undefined;
+let _offWrite: (() => void) | undefined;
+let _onTick: ((result: SyncResult) => void) | undefined;
+let _startSyncDone = false;
+
+/** Whether a remote is set up well enough for a scheduled sync to try. */
+function canSyncUnattended(): boolean {
+  return (!!getRemoteUrl() && isRepoSync(getSyncFolder())) || getTeamRemotes().length > 0;
+}
+
+function runScheduled(): void {
+  if (!canSyncUnattended()) return;
+  if (_syncInProgress) {
+    /* One is running already; try again once it has had time to finish. */
+    if (_settleTimer) clearTimeout(_settleTimer);
+    _settleTimer = setTimeout(runScheduled, 10_000);
+    return;
+  }
+  _changedSinceSync = false;
+  gitSyncNow()
+    .then(result => {
+      if (!result.ok) _changedSinceSync = true;
+      _onTick?.(result);
+    })
+    .catch(() => { _changedSinceSync = true; });
+}
+
+/** True when something was written since the last sync — what the Sync button can count on. */
+export function hasUnsyncedChanges(): boolean {
+  return _changedSinceSync;
+}
+
+/**
+ * Starts (or restarts) the schedule chosen in Settings. Calls `onTick` after
+ * every sync it ran, whether it worked or not, so the caller can refresh what
+ * is on screen. Never overlaps two syncs.
+ */
+export function startAutoSyncTimer(onTick: (result: SyncResult) => void): void {
   stopAutoSyncTimer();
-  const seconds = getAutoSyncSeconds();
-  if (seconds <= 0) return;
-  _autoSyncTimer = setInterval(() => {
-    if (_syncInProgress) return; // previous cycle still running — skip this tick silently
-    gitSyncNow().then(onTick).catch(() => { /* never let a bad tick kill the timer */ });
-  }, seconds * 1000);
+  _onTick = onTick;
+  const when = getSyncWhen();
+
+  _offWrite = onDbWrite(() => {
+    if (_syncInProgress) return;
+    _changedSinceSync = true;
+    if (getSyncWhen() === 'settle') {
+      if (_settleTimer) clearTimeout(_settleTimer);
+      _settleTimer = setTimeout(runScheduled, SETTLE_MS);
+    }
+  });
+
+  if (when === 'every') {
+    _autoSyncTimer = setInterval(() => { if (_changedSinceSync) runScheduled(); }, EVERY_MS);
+  }
+  /* "On start": once per session, not on every settings change. A few seconds
+     in, so opening Daakia is not held up by a fetch. */
+  if (when === 'start' && !_startSyncDone) {
+    _startSyncDone = true;
+    _settleTimer = setTimeout(runScheduled, 3_000);
+  }
 }
 
 export function stopAutoSyncTimer(): void {
-  if (_autoSyncTimer) {
-    clearInterval(_autoSyncTimer);
-    _autoSyncTimer = undefined;
-  }
+  if (_autoSyncTimer) { clearInterval(_autoSyncTimer); _autoSyncTimer = undefined; }
+  if (_settleTimer) { clearTimeout(_settleTimer); _settleTimer = undefined; }
+  _offWrite?.();
+  _offWrite = undefined;
+}
+
+/**
+ * The "on close" half of "On start and on close": send what changed since the
+ * last sync. Best effort — if Daakia is killed instead of closed, the changes
+ * are still in the database and go out with the next start.
+ */
+export async function syncOnClose(): Promise<void> {
+  if (getSyncWhen() !== 'start' || !_changedSinceSync || _syncInProgress || !canSyncUnattended()) return;
+  try { await gitSyncNow(); } catch { /* nothing to tell anyone at this point */ }
 }

@@ -92,13 +92,13 @@ export function VaultSettings() {
   };
 
   if (!status) {
-    return <div className="px-5 py-4"><p className="text-[11px] text-[var(--color-text-muted)]">Checking…</p></div>;
+    return <div className="p-[24px]"><p className="text-[11px] text-[var(--color-text-muted)]">Checking…</p></div>;
   }
 
   const unlockedAndSettled = status.configured && status.unlocked && !changing;
 
   return (
-    <div className="px-5 py-4 flex flex-col gap-6">
+    <div className="p-[24px] flex flex-col gap-6">
       {/* Copy rules learned the hard way:
           - never the phrase "at rest" — beside REST/GraphQL/gRPC tabs it reads as the protocol
           - lead with what it protects you from, not with the cipher name. "AES-256-GCM" answers

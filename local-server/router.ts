@@ -29,6 +29,8 @@
  * (logged, not a crash) — add handlers here the same way as the mock-server
  * block below when needed.
  */
+import { handleLocksGet, handleLocksSet, handleLocksRemove, handleLocksUnlock } from '../src/panel/main/handlers/item-lock-handler';
+import { startAutoSyncTimer } from '../src/services/git-sync';
 import { handleScanPickFolder, handleScanInspect, handleScanRun, handleScanEditorFolders } from '../src/panel/main/handlers/scan-handler';
 import {
   getSqliteStatus, getDbPath, getHistory, clearHistory, deleteHistoryById, getSetting, setSetting, getCookies,
@@ -76,6 +78,7 @@ import {
   handleDk8sPinNamespace, handleDk8sUnpinNamespace,
   handleDk8sUseContexts, handleDk8sSetTargets, handleDk8sExportLogs,
   handleDk8sExportSearch,
+  handleDk8sExportAround,
   handleDk8sLogsOpen, handleDk8sLogsClose, handleDk8sDescribe,
   handleDk8sShell, handleDk8sProbePod, handleDk8sMarkRuntime, handleDk8sAsk,
   handleDk8sCollect, handleDk8sAnalyze, handleDk8sRevealArtifacts,
@@ -104,8 +107,9 @@ import {
 } from '../src/panel/main/handlers/scratchpad-handler';
 import { archiveHistoryEntry, archiveHistoryBatch } from '../src/services/bin';
 import {
-  handleGitSyncGetSettings, handleGitSyncSaveSettings, handleGitSyncGetStatus, handleGitSyncInit,
+  handleGitSyncGetSettings, handleGitSyncPreview, handleGitSyncDecideHold, handleGitSyncLog, handleGitSyncRestore, handleGitSyncInventory, handleGitSyncBringIn, handleGitSyncTeamShares, handleGitSyncTeamOffers, handleGitSyncFollowKit, handleGitSyncCopyTeamFolder, handleSyncMirrorSave, handleSyncedExtras, handleGitSyncSaveSettings, handleGitSyncGetStatus, handleGitSyncInit,
   handleGitSyncNow, handleGitSyncExportOnly, handleGitSyncImportOnly, handleGitSyncSetIdentity,
+  handleGitSyncAddTeam, handleGitSyncUpdateTeam, handleGitSyncRemoveTeam, handleGitSyncConnectTeam,
   handleDk8sTeamPrefs,
 } from '../src/panel/main/handlers/git-sync-handler';
 import {
@@ -176,7 +180,7 @@ import {
 import {
   handlePyProbe, handlePyPods, handlePyRun, handlePyStop, handlePyEndSession,
   handlePyDebugStart, handlePyDebugCmd, handlePyDebugConsole, handlePyDebugBreakpoints,
-  handlePyDebugWatches, handlePyDebugStop, handlePyDebugEval, handlePyIntel, handlePyConn,
+  handlePyDebugWatches, handlePyDebugStop, handlePyDebugEval, handlePyIntel, handlePyConn, handlePyConnTargets, handlePyConnRunner,
   handlePyScriptsList, handlePyScriptsSave, handlePyScriptsDelete,
 } from '../src/panel/main/handlers/python-handler';
 import {
@@ -214,6 +218,7 @@ export function broadcastSyncedData(post: PostMessage) {
   handleGetThemes(post);
   handleGetWorkspaces(post);
   handleDk8sTeamPrefs(post);
+  handleSyncedExtras(post);
 }
 
 /** Mirrors MainPanel.refreshInitialState() for the subsystems wired here. */
@@ -231,6 +236,19 @@ export function sendInitialState(post: PostMessage) {
   handleGetWorkspaceSnapshot(post);
   handleGetDynamicVariables(post);
   handleGetThemes(post);
+  restartSyncSchedule(post);
+}
+
+/*
+  Git Sync's "When to sync", for the browser build. The server outlives any one
+  page, so the schedule is (re)started from whichever page opened last, and
+  that page is the one told when a scheduled sync ran.
+*/
+function restartSyncSchedule(post: PostMessage): void {
+  startAutoSyncTimer(result => {
+    post({ type: 'gitSync:autoSyncTick', at: new Date().toISOString(), result });
+    if (result.ok) broadcastSyncedData(post);
+  });
 }
 
 export async function routeMessage(msg: { type: string; [key: string]: unknown }, post: PostMessage) {
@@ -265,6 +283,7 @@ export async function routeMessage(msg: { type: string; [key: string]: unknown }
       break;
     case 'gitSync:saveSettings':
       await handleGitSyncSaveSettings(msg as never, post);
+      restartSyncSchedule(post);
       break;
     case 'gitSync:getStatus':
       await handleGitSyncGetStatus(post);
@@ -288,6 +307,66 @@ export async function routeMessage(msg: { type: string; [key: string]: unknown }
       break;
     case 'gitSync:dk8sTeamPrefs':
       handleDk8sTeamPrefs(post);
+      break;
+    case 'gitSync:teamShares':
+      handleGitSyncTeamShares(msg as { id?: string; kit?: unknown; folders?: unknown }, post);
+      break;
+    case 'gitSync:teamOffers':
+      handleGitSyncTeamOffers(post);
+      break;
+    case 'gitSync:followKit':
+      handleGitSyncFollowKit(msg as { ownerId?: string; on?: unknown }, post);
+      break;
+    case 'locks:get':
+      handleLocksGet(post);
+      break;
+    case 'locks:set':
+      handleLocksSet(msg as { kind?: unknown; items?: unknown; label?: unknown; password?: unknown }, post);
+      break;
+    case 'locks:remove':
+      handleLocksRemove(msg as { kind?: unknown; ids?: unknown }, post);
+      break;
+    case 'locks:unlock':
+      handleLocksUnlock(msg as { key?: unknown; password?: unknown }, post, () => broadcastSyncedData(post));
+      break;
+    case 'gitSync:copyTeamFolder':
+      handleGitSyncCopyTeamFolder(msg as { ownerId?: string; folderId?: string }, post);
+      break;
+    case 'gitSync:addTeam':
+      await handleGitSyncAddTeam(msg as { team?: unknown }, post);
+      break;
+    case 'gitSync:updateTeam':
+      await handleGitSyncUpdateTeam(msg as { id?: string; team?: unknown }, post);
+      break;
+    case 'gitSync:removeTeam':
+      handleGitSyncRemoveTeam(msg as { id?: string }, post);
+      broadcastSyncedData(post);
+      break;
+    case 'gitSync:connectTeam':
+      await handleGitSyncConnectTeam(msg as { id?: string }, post);
+      break;
+    case 'gitSync:preview':
+      await handleGitSyncPreview(post);
+      break;
+    case 'gitSync:decideHold':
+      await handleGitSyncDecideHold(msg as { key?: string; decision?: string }, post);
+      break;
+    case 'gitSync:log':
+      await handleGitSyncLog(post);
+      break;
+    case 'gitSync:restore':
+      await handleGitSyncRestore(msg as { sha?: string; groups?: unknown }, post);
+      broadcastSyncedData(post);
+      break;
+    case 'gitSync:inventory':
+      await handleGitSyncInventory(post);
+      break;
+    case 'gitSync:bringIn':
+      await handleGitSyncBringIn(msg as { groups?: unknown }, post);
+      broadcastSyncedData(post);
+      break;
+    case 'syncMirror:save':
+      handleSyncMirrorSave(msg as { mirror?: unknown });
       break;
     case 'themes:save':
       handleSaveTheme(msg, post);
@@ -492,6 +571,9 @@ export async function routeMessage(msg: { type: string; [key: string]: unknown }
       break;
     case 'dk8s:exportSearch':
       await handleDk8sExportSearch(msg, post);
+      break;
+    case 'dk8s:exportAround':
+      await handleDk8sExportAround(msg, post);
       break;
 
     /*
@@ -774,6 +856,12 @@ export async function routeMessage(msg: { type: string; [key: string]: unknown }
       break;
     case 'py:conn':
       void handlePyConn(msg, post);
+      break;
+    case 'py:conn:targets':
+      void handlePyConnTargets(msg, post);
+      break;
+    case 'py:conn:runner':
+      void handlePyConnRunner(msg, post);
       break;
     case 'py:debug:stop':
       handlePyDebugStop(msg, post);

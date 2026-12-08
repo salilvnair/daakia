@@ -12,7 +12,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { ImportModal } from './ImportModal';
 import { ImportSharedModal } from './ImportSharedModal';
-import { useWorkspaceStore, isReadOnly, useWorkspaceEditable, sharedGroups, type Workspace, type SharingTeammate } from '../../store/workspace-store';
+import { ShareWorkspaceModal } from './ShareWorkspaceModal';
+import { remoteColor } from './remote-look';
+import { useWorkspaceStore, isReadOnly, useWorkspaceEditable, sharedGroups, type Workspace, type SharingTeammate, type ShareRemote } from '../../store/workspace-store';
 import { READ_ONLY_REASON } from '../../services/workspace/editable';
 import { useTabsStore } from '../../store/tabs-store';
 import { SplitPanelView, AlertDialogView, ContextMenuView } from '@salilvnair/dui';
@@ -77,7 +79,7 @@ export const shortWorkspaceName = (name: string | undefined) => cut(name, MAX_NA
 export const railWorkspaceName = (name: string | undefined) => cut(name, MAX_RAIL_NAME);
 
 export function WorkspacePage() {
-  const { workspaces, activeId, stats, team, showShared, load, switchTo, create, rename, remove, setShared, importShared: openReadOnly, error } =
+  const { workspaces, activeId, stats, team, showShared, remotes, shareTargets, load, switchTo, create, rename, remove, importShared: openReadOnly, error } =
     useWorkspaceStore();
   const canEditCollections = useWorkspaceEditable('collections');
   const active = workspaces.find(w => w.id === activeId);
@@ -102,6 +104,10 @@ export function WorkspacePage() {
   const setDocsOpen = (v: boolean) => setPref('workspace.docsOpen', v ? 'open' : 'closed');
 
   const [importing, setImporting] = useState(false);
+  /** The share dialog: which remotes this workspace goes to. */
+  const [sharing, setSharing] = useState(false);
+  const activeTargets = active ? (shareTargets[active.id] ?? []) : [];
+  const targetNames = remotes.filter(r => activeTargets.includes(r.id)).map(r => r.name);
   /** The teammate workspace picked under Import shared, while its dialog is open. */
   const [importShared, setImportShared] = useState<{ ownerId: string; workspaceId: string } | null>(null);
   const [createColl, setCreateColl] = useState(0);
@@ -135,6 +141,8 @@ export function WorkspacePage() {
         active={active}
         workspaces={workspaces}
         team={team}
+        remotes={remotes}
+        shareTargets={shareTargets}
         onImportShared={(ownerId, workspaceId) => { setImportShared({ ownerId, workspaceId }); setMenuOpen(false); }}
         showShared={showShared}
         onOpenShared={(ownerId, workspaceId, localId) => {
@@ -157,7 +165,7 @@ export function WorkspacePage() {
         onRenameStart={() => { setRenaming(true); setMenuOpen(false); }}
         onRenameDone={(name) => { if (active && name.trim()) rename(active.id, name); setRenaming(false); }}
         onDelete={() => { setConfirmingDelete(true); setMenuOpen(false); }}
-        onToggleShared={() => { if (active) setShared(active.id, active.shared !== 1); }}
+        onToggleShared={() => setSharing(true)}
       />
 
       {/* One tab per thing a workspace owns, plus the overview. No Git tab:
@@ -235,11 +243,13 @@ export function WorkspacePage() {
                 workspace is theirs to share, so it is not offered there. */}
             {active && !readOnly && (
               <Action tone={active.shared === 1 ? 'shared' : 'share'} icon={<UsersIcon size={12} />}
-                label={active.shared === 1 ? 'Shared with team' : 'Share with team'}
+                label={active.shared === 1
+                  ? (targetNames.length > 1 ? `Shared with ${targetNames.length} teams` : `Shared with ${targetNames[0] ?? 'team'}`)
+                  : 'Share with team'}
                 title={active.shared === 1
-                  ? 'Teammates on your Git Sync repo get a read-only copy. Click to stop sharing.'
-                  : 'Teammates on your Git Sync repo get a read-only copy on their next sync.'}
-                onClick={() => setShared(active.id, active.shared !== 1)} />
+                  ? `Read-only for the people on ${targetNames.join(' and ') || 'your Git Sync remote'}. Click to choose who gets it.`
+                  : 'Choose the Git Sync remotes whose people get a read-only copy.'}
+                onClick={() => setSharing(true)} />
             )}
           </div>
 
@@ -252,6 +262,9 @@ export function WorkspacePage() {
       )}
 
       {importing && <ImportModal onClose={() => setImporting(false)} />}
+      {sharing && active && !readOnly && (
+        <ShareWorkspaceModal workspace={active} onClose={() => setSharing(false)} />
+      )}
       {importShared && (
         <ImportSharedModal ownerId={importShared.ownerId} workspaceId={importShared.workspaceId}
                            onClose={() => setImportShared(null)} />
@@ -288,7 +301,7 @@ export function WorkspacePage() {
 // ── Header ───────────────────────────────────────────────────────────────────
 
 function WorkspaceHeader({
-  active, workspaces, team, onImportShared, showShared, onOpenShared, menuOpen, menuRef, renaming, docsOpen, onShowDocs,
+  active, workspaces, team, remotes, shareTargets, onImportShared, showShared, onOpenShared, menuOpen, menuRef, renaming, docsOpen, onShowDocs,
   onToggleMenu, onPick, onCreate, onOpen, onImport, onExport,
   onRenameStart, onRenameDone, onDelete, onToggleShared,
 }: {
@@ -296,6 +309,10 @@ function WorkspaceHeader({
   workspaces: Workspace[];
   /** Teammates' shared workspaces, offered under Import shared. */
   team: SharingTeammate[];
+  /** Your remote and each team's: the menu groups teammates by these when there is more than one. */
+  remotes: ShareRemote[];
+  /** Which remotes each of your workspaces goes to, for its chips in the menu. */
+  shareTargets: Record<string, string[]>;
   /** Opens the import dialog for one of them. */
   onImportShared: (ownerId: string, workspaceId: string) => void;
   /** Settings → Git Sync decides whether teammates' workspaces show here at all. */
@@ -337,20 +354,58 @@ function WorkspaceHeader({
   useEffect(() => () => clearTimeout(sharedClose.current), []);
   const readOnly = isReadOnly(active);
   const mine = workspaces.filter(w => !isReadOnly(w));
-  const groups = showShared ? sharedGroups(team, workspaces) : [];
-  const item = (w: Workspace) => (
-    <button
-      key={w.id}
-      type="button"
-      className={`ws-menu-item${w.id === active?.id ? ' ws-menu-item--on' : ''}`}
-      onClick={() => onPick(w.id)}
-    >
-      {isReadOnly(w) ? <UsersIcon size={12} /> : <LayoutGridIcon size={12} />}
-      <span className="ws-menu-label" title={w.name}>{shortWorkspaceName(w.name)}</span>
-      {isReadOnly(w) && <span className="ws-menu-owner">{w.owner_name}</span>}
-      {w.id === active?.id && <CheckIcon size={12} className="ws-menu-tick" />}
-    </button>
-  );
+  const remoteIds = remotes.map(r => r.id);
+  /*
+    With teammates on more than one remote, the menu says which team each
+    workspace came through — one group per remote, people inside it. With one
+    remote (or none) it is the per-person list it always was.
+  */
+  const sharingRemotes = showShared ? remotes.filter(r => r.members.length > 0) : [];
+  const byRemote = sharingRemotes.length > 1;
+  const groups = !showShared ? [] : byRemote ? [] : sharedGroups(team, workspaces);
+  const remoteGroups = byRemote
+    ? sharingRemotes.map(r => ({ remote: r, groups: sharedGroups(r.members, workspaces.filter(w => r.members.some(m => m.id === w.owner_id))) }))
+    : [];
+  const item = (w: Workspace) => {
+    /* Where each of your workspaces goes, when there is more than one place. */
+    const chips = remotes.length > 1 ? (shareTargets[w.id] ?? []).map(id => remotes.find(r => r.id === id)).filter(Boolean) as ShareRemote[] : [];
+    return (
+      <button
+        key={w.id}
+        type="button"
+        className={`ws-menu-item${w.id === active?.id ? ' ws-menu-item--on' : ''}`}
+        onClick={() => onPick(w.id)}
+      >
+        {isReadOnly(w) ? <UsersIcon size={12} /> : <LayoutGridIcon size={12} />}
+        <span className="ws-menu-label" title={w.name}>{shortWorkspaceName(w.name)}</span>
+        {isReadOnly(w) && <span className="ws-menu-owner">{w.owner_name}</span>}
+        {chips.map(r => {
+          const c = remoteColor(r.id, remoteIds);
+          return (
+            <span key={r.id} className="ws-menu-chip" title={`Shared with ${r.name}`}
+                  style={{ color: c, background: `color-mix(in srgb, ${c} 14%, transparent)` }}>
+              {r.name}
+            </span>
+          );
+        })}
+        {w.id === active?.id && <CheckIcon size={12} className="ws-menu-tick" />}
+      </button>
+    );
+  };
+  const sharedItems = (g: ReturnType<typeof sharedGroups>[number]) => g.items.map(it => {
+    const on = !!it.localId && it.localId === active?.id;
+    return (
+      <button key={it.workspaceId} type="button"
+              className={`ws-menu-item${on ? ' ws-menu-item--on' : ''}`}
+              title={`${it.name} — shared by ${g.ownerName}. Open it read-only.`}
+              onClick={() => onOpenShared(g.ownerId, it.workspaceId, it.localId)}>
+        <LockIcon size={11} />
+        <span className="ws-menu-label">{shortWorkspaceName(it.name)}</span>
+        <span className="ws-menu-owner">{byRemote ? g.ownerName : 'Read only'}</span>
+        {on && <CheckIcon size={12} className="ws-menu-tick" />}
+      </button>
+    );
+  });
 
   return (
     <header className="ws-head">
@@ -433,10 +488,10 @@ function WorkspaceHeader({
         width={340}
         items={[
           {
-            id: 'share', label: active?.shared === 1 ? 'Stop sharing' : 'Share with team',
+            id: 'share', label: active?.shared === 1 ? 'Sharing…' : 'Share with team',
             description: active?.shared === 1
-              ? 'Teammates stop getting it on their next sync'
-              : 'Teammates on your Git Sync repo get a read-only copy',
+              ? 'Choose which teams get it, or stop sharing'
+              : 'Pick the Git Sync remotes whose people get a read-only copy',
             icon: <UsersIcon size={14} />, iconColor: 'var(--color-info)',
             onClick: () => { setOverflow(false); onToggleShared(); },
           },
@@ -464,22 +519,23 @@ function WorkspaceHeader({
               <div className="ws-menu-head ws-menu-head--user" title={g.ownerName}>
                 <UsersIcon size={10} /> {g.ownerName}
               </div>
-              {g.items.map(it => {
-                const on = !!it.localId && it.localId === active?.id;
-                return (
-                  <button key={it.workspaceId} type="button"
-                          className={`ws-menu-item${on ? ' ws-menu-item--on' : ''}`}
-                          title={`${it.name} — shared by ${g.ownerName}. Open it read-only.`}
-                          onClick={() => onOpenShared(g.ownerId, it.workspaceId, it.localId)}>
-                    <LockIcon size={11} />
-                    <span className="ws-menu-label">{shortWorkspaceName(it.name)}</span>
-                    <span className="ws-menu-owner">Read only</span>
-                    {on && <CheckIcon size={12} className="ws-menu-tick" />}
-                  </button>
-                );
-              })}
+              {sharedItems(g)}
             </div>
           ))}
+          {remoteGroups.map(({ remote, groups: inIt }) => {
+            const c = remoteColor(remote.id, remoteIds);
+            return (
+              <div key={remote.id}>
+                <div className="ws-menu-rule" />
+                <div className="ws-menu-head ws-menu-head--user" title={`${remote.name}: ${remote.people} ${remote.people === 1 ? 'person' : 'people'}`} style={{ color: c }}>
+                  <span style={{ width: 7, height: 7, borderRadius: '50%', background: c, display: 'inline-block' }} />
+                  {remote.name}
+                  <span className="ws-menu-count">{remote.people} {remote.people === 1 ? 'person' : 'people'}</span>
+                </div>
+                {inIt.map(g => <div key={g.ownerId}>{sharedItems(g)}</div>)}
+              </div>
+            );
+          })}
           <div className="ws-menu-rule" />
           {showShared && <div className="ws-menu-subwrap"
                onMouseEnter={holdShared}

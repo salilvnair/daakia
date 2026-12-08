@@ -248,7 +248,7 @@ export function ContextMenu({ items: given, position, onSelect, onClose }: Conte
       }
     };
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { onClose(); return; }
+      if (e.key === 'Escape') { e.preventDefault(); onClose(); return; }  // handled: Escape goes no further
       const key = e.key.toLowerCase();
       const shortcutKeyMap: Record<string, string> = { 'del': 'backspace', '⌫': 'backspace', 'esc': 'escape', 'enter': 'enter' };
       for (const item of items) {

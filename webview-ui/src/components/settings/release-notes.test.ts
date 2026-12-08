@@ -27,8 +27,16 @@ describe('release notes', () => {
 
   it('is newest first', () => {
     const asNumbers = RELEASES.map(r => r.version.split('.').map(Number));
+    /* Part by part, as numbers. Comparing the arrays with `>` compared them as
+       strings, which put 3.4.10 below 3.4.9. */
+    const newer = (a: number[], b: number[]) => {
+      for (let k = 0; k < Math.max(a.length, b.length); k++) {
+        if ((a[k] ?? 0) !== (b[k] ?? 0)) return (a[k] ?? 0) > (b[k] ?? 0);
+      }
+      return false;
+    };
     for (let i = 1; i < asNumbers.length; i++) {
-      expect(asNumbers[i - 1] > asNumbers[i]).toBe(true);
+      expect(newer(asNumbers[i - 1], asNumbers[i]), `${RELEASES[i - 1].version} before ${RELEASES[i].version}`).toBe(true);
     }
   });
 

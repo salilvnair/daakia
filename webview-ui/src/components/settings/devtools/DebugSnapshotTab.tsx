@@ -123,7 +123,7 @@ export function DebugSnapshotTab() {
   } : null;
 
   return (
-    <div className="flex flex-col h-full min-h-0 p-4 gap-4">
+    <div className="flex flex-col h-full min-h-0 py-4 gap-4">
       {/* Header */}
       <div className="flex items-center justify-between shrink-0">
         <div>

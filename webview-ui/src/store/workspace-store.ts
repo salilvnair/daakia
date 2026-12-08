@@ -94,6 +94,22 @@ export interface SharingTeammate {
   shared: { id: string; name: string; imported: boolean }[];
 }
 
+/**
+ * A remote a workspace can be shared to: your own (`main`) or a team's. Who is
+ * on it is whoever has synced to it, as of your last sync.
+ */
+export interface ShareRemote {
+  id: string;
+  name: string;
+  /** Everybody with a folder there, you included once you have synced. */
+  people: number;
+  /** The others on it who share something there. */
+  members: SharingTeammate[];
+}
+
+/** How the share targets name your own remote. */
+export const MAIN_REMOTE = 'main';
+
 export interface WorkspaceStats {
   collections: number;
   environments: number;
@@ -110,6 +126,10 @@ interface WorkspaceState {
   team: SharingTeammate[];
   /** Settings → Git Sync: show teammates' workspaces and Import shared in the menu. */
   showShared: boolean;
+  /** Your remote and each team's, for the share dialog and the menu's groups. */
+  remotes: ShareRemote[];
+  /** Which remotes each of your workspaces goes to. */
+  shareTargets: Record<string, string[]>;
   loaded: boolean;
   error: string | null;
 
@@ -123,12 +143,17 @@ interface WorkspaceState {
   remove: (id: string) => void;
   saveDocs: (id: string, docs: string) => void;
   setShared: (id: string, shared: boolean) => void;
+  /** Share with exactly these remotes; an empty list makes it private. */
+  setShareTargets: (id: string, targets: string[]) => void;
   importShared: (ownerId: string, workspaceId: string) => void;
   /** An editable copy in your own workspaces — of a workspace here, or straight from a teammate's share. */
   copyToMine: (source: { id: string } | { ownerId: string; workspaceId: string }) => void;
 
   /** Applied from the host's replies — see wireWorkspaceMessages below. */
-  _apply: (data: { workspaces?: Workspace[]; activeId?: string; stats?: WorkspaceStats; team?: SharingTeammate[]; showShared?: boolean }) => void;
+  _apply: (data: {
+    workspaces?: Workspace[]; activeId?: string; stats?: WorkspaceStats; team?: SharingTeammate[]; showShared?: boolean;
+    remotes?: ShareRemote[]; shareTargets?: Record<string, string[]>;
+  }) => void;
   _setError: (message: string | null) => void;
 }
 
@@ -140,6 +165,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   stats: EMPTY_STATS,
   team: [],
   showShared: true,
+  remotes: [],
+  shareTargets: {},
   loaded: false,
   error: null,
 
@@ -158,6 +185,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   remove: (id) => postMsg({ type: 'deleteWorkspace', id }),
   saveDocs: (id, docs) => postMsg({ type: 'saveWorkspaceDocs', id, docs }),
   setShared: (id, shared) => postMsg({ type: 'setWorkspaceShared', id, shared }),
+  setShareTargets: (id, targets) => postMsg({ type: 'setWorkspaceShared', id, targets }),
   importShared: (ownerId, workspaceId) => postMsg({ type: 'importSharedWorkspace', ownerId, workspaceId }),
   copyToMine: (source) => postMsg({ type: 'copyWorkspaceToMine', ...source }),
 
@@ -167,6 +195,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     stats: data.stats ?? s.stats,
     team: data.team ?? s.team,
     showShared: data.showShared ?? s.showShared,
+    remotes: data.remotes ?? s.remotes,
+    shareTargets: data.shareTargets ?? s.shareTargets,
     loaded: true,
     error: null,
   })),

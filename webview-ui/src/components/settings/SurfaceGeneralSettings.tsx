@@ -62,7 +62,7 @@ function SurfaceGeneral({ surface, name, what, accent, icon, open, children }: {
   const [shown, setShown] = useShowOnToolbar(surface);
 
   return (
-    <div className="flex flex-col gap-4 px-5 py-4">
+    <div className="flex flex-col gap-4 px-[24px] py-4">
       <div className="flex items-center gap-2">
         <span style={{ color: accent, display: 'inline-flex' }}>{icon}</span>
         <span className="text-[14px]" style={{ color: 'var(--color-text-primary)', fontWeight: 600 }}>

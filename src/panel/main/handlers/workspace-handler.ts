@@ -12,11 +12,12 @@
 import {
   listWorkspaces, getWorkspace, createWorkspace, renameWorkspace, deleteWorkspace,
   setWorkspaceDocs, setActiveWorkspaceId, getActiveWorkspaceId, getWorkspaceStats,
-  setWorkspaceShared, isReadOnlyWorkspace,
+  isReadOnlyWorkspace,
 } from '../../../storage/workspaces';
 import {
-  COLLECTION_MUTATION_TYPES, listTeam, importSharedWorkspaceFromTeam, copyWorkspaceToMine, previewSharedWorkspace,
-  showSharedInSwitcher,
+  COLLECTION_MUTATION_TYPES, importSharedWorkspaceFromTeam, copyWorkspaceToMine, previewSharedWorkspace,
+  showSharedInSwitcher, listAllTeammates, listRemoteTeams, getShareTargets, setShareTargets, getRemoteUrl,
+  getTeamRemotes, MAIN_REMOTE,
 } from '../../../services/git-sync';
 import { getAllCollectionTrees, getAllEnvironments } from '../../../storage/db';
 import * as vscode from 'vscode';
@@ -29,13 +30,27 @@ type PostMessage = (msg: unknown) => void;
 
 /** Everything the workspace screen draws, in one message. */
 function snapshot() {
+  const workspaces = listWorkspaces();
   return {
-    workspaces: listWorkspaces(),
+    workspaces,
     activeId: getActiveWorkspaceId(),
     stats: getWorkspaceStats(),
     /* What teammates offer through Git Sync, for the switcher's Import shared
        menu. Read from the local clone, so it is as fresh as the last sync. */
-    team: listTeam().filter(m => !m.isMe && m.shared.length > 0),
+    team: listAllTeammates().filter(m => m.shared.length > 0),
+    /*
+      Every remote — yours and each team's — with how many people are on it
+      and what each of them shares there: the share dialog's choices, and the
+      menu's groups. No URLs: the menu has no use for them.
+    */
+    remotes: listRemoteTeams().map(r => ({
+      id: r.id,
+      name: r.name,
+      people: r.members.length,
+      members: r.members.filter(m => !m.isMe && m.shared.length > 0).map(m => ({ id: m.id, name: m.name, shared: m.shared })),
+    })),
+    /* Which remotes each of your workspaces goes to. */
+    shareTargets: Object.fromEntries(workspaces.filter(w => !w.owner_id).map(w => [w.id, getShareTargets(w)])),
     /* Settings → Git Sync can hide teammates' workspaces from the menu. */
     showShared: showSharedInSwitcher(),
   };
@@ -142,17 +157,31 @@ export function handleDeleteWorkspace(msg: Record<string, unknown>, post: PostMe
 /** Publish one of your workspaces to teammates through Git Sync, or stop. */
 export function handleSetWorkspaceShared(msg: Record<string, unknown>, post: PostMessage) {
   const id = String(msg.id ?? getActiveWorkspaceId());
-  const shared = msg.shared === true;
-  if (!setWorkspaceShared(id, shared)) {
+  /*
+    `targets` names the remotes; the older `shared: true` means "the usual
+    place" — your own remote, or every team when you have no remote of your own.
+  */
+  const targets = Array.isArray(msg.targets)
+    ? msg.targets.map(String)
+    : msg.shared === true
+      ? (getRemoteUrl() ? [MAIN_REMOTE] : getTeamRemotes().map(t => t.id))
+      : [];
+  const ws = getWorkspace(id);
+  if (!ws || ws.owner_id) {
     post({ type: 'workspaceError', message: 'Only your own workspaces can be shared.' });
   } else {
-    const name = getWorkspace(id)?.name ?? 'This workspace';
+    const before = getShareTargets(ws);
+    const kept = setShareTargets(id, targets);
+    const names = new Map(listRemoteTeams().map(r => [r.id, r.name]));
+    const list = (ids: string[]) => ids.map(t => names.get(t) ?? t).join(' and ');
+    const removed = before.filter(t => !kept.includes(t));
     post({
       type: 'toast',
       toastType: 'success',
-      message: shared
-        ? `${name} is shared. After your next Git Sync, teammates can import it read-only from their workspace menu.`
-        : `${name} is private again. Copies teammates imported go away on their next Git Sync.`,
+      message: kept.length
+        ? `${ws.name} is shared with ${list(kept)}. After your next Git Sync, they can open it read-only from their workspace menu.`
+          + (removed.length ? ` ${list(removed)} lose${removed.length === 1 ? 's' : ''} it on their next sync.` : '')
+        : `${ws.name} is private again. Copies teammates imported go away on their next Git Sync.`,
     });
   }
   post({ type: 'workspacesData', ...snapshot() });

@@ -1,4 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useWorkspaceStore } from '../../../store/workspace-store';
+import { lockMenuItems, LockMark, LockedList } from '../../shared/locks/locks';
 import { TagChips } from '../../shared/tags/TagChips';
 import { tagsFromData } from '../../shared/tags/request-tags';
 import { postMsg } from '../../../vscode';
@@ -181,6 +183,7 @@ export function CollectionsPanel({ protocol = 'rest', createSignal = 0, startCre
    */
   startCreate?: string;
 }) {
+  const activeWorkspaceId = useWorkspaceStore(s => s.activeId);
   const cachedTree = useSidebarDataStore(s => s.getCollections(protocol));
   const isLoaded = useSidebarDataStore(s => s.isCollectionsLoaded(protocol));
   const setStoreCollections = useSidebarDataStore(s => s.setCollections);
@@ -948,6 +951,7 @@ export function CollectionsPanel({ protocol = 'rest', createSignal = 0, startCre
         id: 'export', label: 'Export', icon: <FolderExportIcon size={13} style={{ color: 'var(--color-warning)' }} />,
         children: exportItems(targetId, close, 13),
       },
+      ...lockMenuItems('collection', [{ id: targetId, label: targetName }], targetName, close),
       {
         id: 'mock-collection', label: 'Mock', icon: <ServerIcon size={13} style={{ color: 'var(--color-warning)' }} />, disabled: !hasReqs,
         onClick: () => {
@@ -1392,6 +1396,7 @@ export function CollectionsPanel({ protocol = 'rest', createSignal = 0, startCre
             </div>
           )}
         </>)}
+        <LockedList kinds={['collection']} workspaceId={activeWorkspaceId ?? undefined} />
       </div>
 
       {/* Delete confirmation */}
@@ -1822,7 +1827,7 @@ function TreeNode({
             className="flex-1 text-[12px] bg-[var(--color-input-bg)] border border-[var(--color-primary)] rounded px-1 py-0 text-[var(--color-text-primary)] focus:outline-none"
           />
         ) : (
-          <span className="text-[12px] text-[var(--color-text-primary)] truncate flex-1">{node.name}</span>
+          <span className="text-[12px] text-[var(--color-text-primary)] truncate flex-1 inline-flex items-center min-w-0"><span className="truncate">{node.name}</span><LockMark kind="collection" id={node.id} /></span>
         )}
         {/* Hover actions.
             Before the count, not after it. They are hidden with `opacity-0`

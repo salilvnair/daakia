@@ -295,8 +295,20 @@ export function closeDb(): void {
 
 // ────────────────────── Persistence ──────────────────────
 
+/*
+  Anyone who wants to know that something was written — Git Sync's "once edits
+  settle" schedule does. Called on every mutation, before the debounce, so a
+  listener sees each burst start; it is up to the listener to debounce again.
+*/
+const _writeListeners = new Set<() => void>();
+export function onDbWrite(listener: () => void): () => void {
+  _writeListeners.add(listener);
+  return () => { _writeListeners.delete(listener); };
+}
+
 /** Debounced save — writes the full DB to disk after 500ms of inactivity */
 function _scheduleSave(): void {
+  for (const l of _writeListeners) { try { l(); } catch { /* a listener never stops a save */ } }
   if (_saveTimer) clearTimeout(_saveTimer);
   _saveTimer = setTimeout(() => { _saveTimer = null; _saveToDisk(); }, 500);
 }
@@ -2644,7 +2656,8 @@ export function deleteDbRow(tableName: string, pkCol: string, pkVal: unknown): v
 // logs, cookies, AI conversations, and script console logs are never routed
 // through here; they stay hard-deleted, same as before.
 
-export type TrashCategory = 'history' | 'collection' | 'collection_request' | 'mock_server' | 'environment';
+/* `sync_snapshot`: what a Git Sync restore replaced, so the restore can be undone. */
+export type TrashCategory = 'history' | 'collection' | 'collection_request' | 'mock_server' | 'environment' | 'sync_snapshot';
 
 export interface TrashEntry {
   id: string;

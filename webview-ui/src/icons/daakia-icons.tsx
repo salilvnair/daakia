@@ -1055,6 +1055,49 @@ export function PanelMaximizeIcon(props: IconProps) {
   );
 }
 
+/** Focus mode: a sight on one thing. */
+export function FocusModeIcon(props: IconProps) {
+  return (
+    <svg {...withDefaults(props)}>
+      <circle cx="12" cy="12" r="7" />
+      <circle cx="12" cy="12" r="2.5" />
+      <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+    </svg>
+  );
+}
+
+/** Focus on a tab group: the sight over stacked tabs. */
+export function FocusGroupIcon(props: IconProps) {
+  return (
+    <svg {...withDefaults(props)}>
+      <rect x="3" y="7" width="14" height="13" rx="2" />
+      <path d="M7 4h12a2 2 0 0 1 2 2v10" />
+      <circle cx="10" cy="13.5" r="2" />
+    </svg>
+  );
+}
+
+/** Presentation mode: a screen on a stand. */
+export function PresentationIcon(props: IconProps) {
+  return (
+    <svg {...withDefaults(props)}>
+      <path d="M3 4h18" />
+      <rect x="4" y="4" width="16" height="11" rx="1" />
+      <path d="M12 15v3M8 21l4-3 4 3" />
+    </svg>
+  );
+}
+
+/** Leave a mode: an arrow out of a frame. */
+export function ExitModeIcon(props: IconProps) {
+  return (
+    <svg {...withDefaults(props)}>
+      <path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4" />
+      <path d="M10 8l-4 4 4 4M6 12h10" />
+    </svg>
+  );
+}
+
 export function DiagonalLinesPattern({ patternId, stroke = 'var(--color-mock-server-muted)' }: { patternId: string; stroke?: string }) {
   return (
     <svg className="absolute inset-0 w-full h-full rounded-lg opacity-[0.08]" xmlns="http://www.w3.org/2000/svg">
@@ -2771,6 +2814,82 @@ export function TextSizeIcon(props: IconProps) {
       <path d="M4.8 14h6.4" />
       <path d="M14 19l3.5-9 3.5 9" />
       <path d="M15.2 16h4.6" />
+    </svg>
+  );
+}
+
+/** A plug — a plain TCP connection, nothing spoken on it. The Connectivity tab's TCP port. */
+export function PlugIcon(props: IconProps) {
+  return (
+    <svg {...withDefaults(props)}>
+      <path d="M9 2v5M15 2v5" />
+      <path d="M6 7h12v4a6 6 0 0 1-12 0z" />
+      <path d="M12 17v5" />
+    </svg>
+  );
+}
+
+/** A signpost — a name looked up, where it points. The Connectivity tab's DNS. */
+export function SignpostIcon(props: IconProps) {
+  return (
+    <svg {...withDefaults(props)}>
+      <path d="M12 3v18" />
+      <path d="M5 6h11l3 2.5L16 11H5z" />
+      <path d="M19 13H9l-3 2.5L9 18h10z" />
+    </svg>
+  );
+}
+
+/** A database cylinder — PostgreSQL, MySQL, SQL Server. */
+export function DatabaseIcon(props: IconProps) {
+  return (
+    <svg {...withDefaults(props)}>
+      <ellipse cx="12" cy="5" rx="8" ry="3" />
+      <path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5" />
+      <path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3" />
+    </svg>
+  );
+}
+
+/** A leaf — a document store (MongoDB). */
+export function LeafIcon(props: IconProps) {
+  return (
+    <svg {...withDefaults(props)}>
+      <path d="M12 22c-4-3-6-7-6-11 0-4 3-7.5 6-9 3 1.5 6 5 6 9 0 4-2 8-6 11z" />
+      <path d="M12 22V8" />
+    </svg>
+  );
+}
+
+/** A bolt in a box — an in-memory cache (Redis). */
+export function CacheBoltIcon(props: IconProps) {
+  return (
+    <svg {...withDefaults(props)}>
+      <rect x="3" y="3" width="18" height="18" rx="4" />
+      <path d="M13 6l-4 7h4l-2 5 5-8h-4l1-4z" />
+    </svg>
+  );
+}
+
+/** Three lines flowing right — an event stream (Kafka). */
+export function StreamIcon(props: IconProps) {
+  return (
+    <svg {...withDefaults(props)}>
+      <path d="M3 7h11a3 3 0 1 0-3-3" />
+      <path d="M3 12h15" />
+      <path d="M3 17h9a3 3 0 1 1-3 3" />
+    </svg>
+  );
+}
+
+/** An envelope with a fork — a message broker routing to queues (RabbitMQ). */
+export function BrokerIcon(props: IconProps) {
+  return (
+    <svg {...withDefaults(props)}>
+      <rect x="2" y="4" width="13" height="10" rx="2" />
+      <path d="M2 6l6.5 4L15 6" />
+      <path d="M15 9h3l3-3M18 9l3 3" />
+      <path d="M8 18h8" />
     </svg>
   );
 }

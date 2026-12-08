@@ -16,23 +16,18 @@
  * at a time — a sync already in progress blocks the next until it finishes.
  */
 import { useEffect, useState } from 'react';
-import { ButtonView, TextInputView, CheckboxView, SelectInputView, ToggleSwitchView, type SelectOption } from '@salilvnair/dui';
+import { ButtonView, TextInputView, ToggleSwitchView } from '@salilvnair/dui';
 import { postMsg } from '../../vscode';
 import { useToastStore } from '../../store/toast-store';
 
 import { GitHubIcon, CheckCircleFilledIcon, WarningTriangleIcon, XCircleIcon, GitBranchIcon, ArrowUpIcon, ArrowDownIcon, UploadIcon, DownloadIcon, RefreshIcon, UsersIcon, LayoutGridIcon } from '../../icons';
 import { copyText } from '../../utils/clipboard';
 import { useCopyTick, CopyGlyph } from '../shared/CopyTick';
+import { GitSyncRemotes, type RemoteTeamInfo } from './GitSyncRemotes';
+import { GitSyncScope } from './GitSyncScope';
+import { WhenToSync, LockPrivate, BeforeItLeaves, WhatEachRemoteGets, FromYourTeams, GoBack, NewMachine, type SyncWhen, type ScratchFolderInfo } from './GitSyncAround';
 
 const ACCENT = 'var(--color-settings)';
-
-const AUTO_SYNC_OPTIONS: SelectOption[] = [
-  { value: '0', label: 'Off' },
-  { value: '1', label: 'Every 1 second' },
-  { value: '5', label: 'Every 5 seconds' },
-  { value: '10', label: 'Every 10 seconds' },
-  { value: '30', label: 'Every 30 seconds' },
-];
 
 interface GitSyncSettingsData {
   autoSyncSeconds: number;
@@ -45,23 +40,21 @@ interface GitSyncSettingsData {
   syncEnvironments: boolean;
   syncAiConfig: boolean;
   syncThemes: boolean;
+  syncScratchpads?: boolean;
+  syncSettings?: boolean;
+  syncWorkspaces?: boolean;
+  syncDk8sKit?: boolean;
+  syncDkghBoards?: boolean;
+  syncAuditChoices?: boolean;
+  syncAiChats?: boolean;
   /** Teammates' shared workspaces and Import shared, in the workspace menu. */
   showSharedInSwitcher: boolean;
+  syncWhen?: SyncWhen;
+  lockPrivate?: boolean;
 }
 
 interface SyncIdentity { id: string; name: string }
 interface TeamMember { id: string; name: string; isMe: boolean; shared: { id: string; name: string }[] }
-
-const SYNC_SCOPE_ITEMS: { key: keyof Pick<GitSyncSettingsData, 'syncHistory' | 'syncCollections' | 'syncMockServers' | 'syncEnvironments' | 'syncAiConfig' | 'syncThemes'>; label: string }[] = [
-  { key: 'syncHistory', label: 'History (credentials redacted)' },
-  { key: 'syncCollections', label: 'Collections' },
-  { key: 'syncMockServers', label: 'Mock Server (incl. state machine)' },
-  { key: 'syncEnvironments', label: 'Environments (secret values redacted)' },
-  { key: 'syncAiConfig', label: 'AI Config (prompt library, feature flags, provider config)' },
-  /* Themes have synced since they moved into the database, but had no switch
-     here — the one category that could not be turned off. */
-  { key: 'syncThemes', label: 'Themes (the ones you made or imported)' },
-];
 
 interface GitStatus {
   gitAvailable: boolean;
@@ -101,8 +94,11 @@ export function GitSyncSettings() {
   const [identity, setIdentity] = useState<SyncIdentity | null>(null);
   const idCopy = useCopyTick();
   const [team, setTeam] = useState<TeamMember[]>([]);
+  const [remotes, setRemotes] = useState<RemoteTeamInfo[]>([]);
   const [linking, setLinking] = useState(false);
   const [linkId, setLinkId] = useState('');
+  const [vault, setVault] = useState({ configured: false, unlocked: false });
+  const [scratchFolders, setScratchFolders] = useState<ScratchFolderInfo[]>([]);
   const addToast = useToastStore(s => s.addToast);
 
   useEffect(() => {
@@ -116,6 +112,9 @@ export function GitSyncSettings() {
         setDirtySettings(false);
         if (msg.identity) setIdentity(msg.identity);
         if (Array.isArray(msg.team)) setTeam(msg.team);
+        if (Array.isArray(msg.remotes)) setRemotes(msg.remotes);
+        if (msg.vault) setVault(msg.vault);
+        if (Array.isArray(msg.scratchFolders)) setScratchFolders(msg.scratchFolders);
       } else if (msg.type === 'gitSync:statusData') {
         setStatus(msg.status);
       } else if (msg.type === 'gitSync:initResult') {
@@ -135,7 +134,9 @@ export function GitSyncSettings() {
       } else if (msg.type === 'gitSync:exportResult') {
         setBusy(null);
         const c = msg.counts;
-        addToast({ type: 'success', message: `Exported: ${c.collections} collection(s), ${c.history} history row(s), ${c.mockServers} mock server(s), ${c.stateMachines} workflow(s), ${c.environments} environment(s), ${c.aiConfig} prompt(s).` });
+        if (c.blocked) { addToast({ type: 'warning', message: c.blocked }); return; }
+        const x = c.extras ?? {};
+        addToast({ type: 'success', message: `Exported: ${c.collections} collection(s), ${c.history} history row(s), ${c.mockServers} mock server(s), ${c.stateMachines} workflow(s), ${c.environments} environment(s), ${c.aiConfig} prompt(s), ${x.scratchpads ?? 0} scratchpad(s), ${x.aiChats ?? 0} chat(s).` });
       } else if (msg.type === 'gitSync:importResult') {
         setBusy(null);
         const c = msg.counts;
@@ -179,11 +180,11 @@ export function GitSyncSettings() {
   const syncing = busy !== null || !!status?.syncing;
 
   return (
-    <div className="px-5 py-4 flex flex-col gap-6">
+    <div className="p-[24px] flex flex-col gap-6">
       <div>
         <p className="text-[14px] font-semibold text-[var(--color-text-primary)]">Git Sync</p>
         <p className="text-[11px] text-[var(--color-text-muted)] mt-0.5">
-          Keep collections, history, mock servers, and state machine workflows as diffable JSON files in a local clone of your remote and sync them over SSH.
+          Keep collections, history, environments, scratchpads, settings and the rest as diffable JSON files in a local clone of your remote, and sync them over SSH.
           Each person writes only their own folder, so syncing at the same time never conflicts.
         </p>
       </div>
@@ -223,7 +224,7 @@ export function GitSyncSettings() {
       )}
 
       {/* Whether teammates show up in the workspace menu at all */}
-      <div className="flex items-center gap-4 max-w-[600px]">
+      <div className="flex items-center gap-4">
         <div className="flex-1 min-w-0">
           <p className="text-[13px] font-medium text-[var(--color-text-primary)]">Teammates in the workspace menu</p>
           <p className="text-[11px] text-[var(--color-text-muted)] mt-0.5">
@@ -238,8 +239,11 @@ export function GitSyncSettings() {
         />
       </div>
 
-      {/* Everyone else in the repo */}
-      {team.some(m => !m.isMe) && (
+      {/* Your remote and every team's, with who is on each. */}
+      {(remotes.length > 0 || settings.remoteUrl.trim()) && <GitSyncRemotes remotes={remotes} syncing={syncing} />}
+
+      {/* Everyone else in the repo — said by the remote cards above once there are team remotes. */}
+      {team.some(m => !m.isMe) && !remotes.some(r => r.id !== 'main') && (
         <div className="max-w-[600px]">
           <p className="text-[13px] font-medium text-[var(--color-text-primary)]">Team</p>
           <p className="text-[11px] text-[var(--color-text-muted)] mt-0.5 mb-2">
@@ -269,26 +273,25 @@ export function GitSyncSettings() {
         </div>
       )}
 
-      {/* Auto sync interval */}
-      <div className="flex items-center gap-4 max-w-[600px]">
-        <div className="flex-1 min-w-0">
-          <p className="text-[13px] font-medium text-[var(--color-text-primary)]">Auto Sync</p>
-          <p className="text-[11px] text-[var(--color-text-muted)] mt-0.5">
-            When on, runs a full sync on this interval: fetch, write your folder, bring in teammates' shared workspaces, commit and push. Always one cycle at a time, never overlapping
-          </p>
-        </div>
-        <SelectInputView
-          options={AUTO_SYNC_OPTIONS}
-          value={String(settings.autoSyncSeconds)}
-          onChange={(v) => { const autoSyncSeconds = parseInt(v, 10) || 0; patch({ autoSyncSeconds }); handleSaveSettings({ autoSyncSeconds }); }}
-          size="sm"
-          accentColor={ACCENT}
-        />
-      </div>
+      {/* What goes, when, and whether it is locked */}
+      <GitSyncScope
+        values={settings as unknown as Record<string, boolean | undefined>}
+        onToggle={(key, on) => { patch({ [key]: on } as Partial<GitSyncSettingsData>); handleSaveSettings({ [key]: on } as Partial<GitSyncSettingsData>); }}
+      />
 
+      <WhenToSync
+        when={settings.syncWhen ?? 'start'}
+        onChange={syncWhen => { patch({ syncWhen }); handleSaveSettings({ syncWhen }); }}
+      />
       {lastSyncedAt && (
         <p className="text-[11px] text-[var(--color-text-muted)] -mt-4">Last synced: {formatRelativeTime(lastSyncedAt)}</p>
       )}
+
+      <LockPrivate
+        locked={settings.lockPrivate === true}
+        vault={vault}
+        onChange={lockPrivate => { patch({ lockPrivate }); handleSaveSettings({ lockPrivate }); }}
+      />
 
       {/* Local clone path (fixed, read-only) */}
       <div>
@@ -297,25 +300,6 @@ export function GitSyncSettings() {
         <code className="block text-[11px] px-2.5 py-1.5 rounded" style={{ background: 'color-mix(in srgb, var(--color-text-primary) 6%, transparent)', color: 'var(--color-text-secondary)', width: 'fit-content', maxWidth: '100%', overflowWrap: 'anywhere' }}>
           {settings.localPath || '~/.salilvnair/daakia-vsce/daakia-vsce-git'}
         </code>
-      </div>
-
-      {/* Sync scope */}
-      <div>
-        <p className="text-[13px] font-medium text-[var(--color-text-primary)]">Sync</p>
-        <p className="text-[11px] text-[var(--color-text-muted)] mt-0.5 mb-2">What goes into your folder. Teammates' Daakia reads only the workspaces you share, but anyone who can clone the repo can read the files.</p>
-        <div className="flex flex-col gap-2">
-          {SYNC_SCOPE_ITEMS.map(item => (
-            <label key={item.key} className="flex items-center gap-2 cursor-pointer w-fit">
-              <CheckboxView
-                size="sm"
-                checked={settings[item.key]}
-                onChange={(checked: boolean) => { patch({ [item.key]: checked } as Partial<GitSyncSettingsData>); handleSaveSettings({ [item.key]: checked } as Partial<GitSyncSettingsData>); }}
-                accentColor={ACCENT}
-              />
-              <span className="text-[12px] text-[var(--color-text-secondary)]">{item.label}</span>
-            </label>
-          ))}
-        </div>
       </div>
 
       {/* Remote URL */}
@@ -348,8 +332,10 @@ export function GitSyncSettings() {
         <ButtonView size="md" variant="primary" accentColor={ACCENT} iconLeft={<GitHubIcon size={13} />} onClick={handleInit} disabled={syncing || !settings.remoteUrl.trim()}>
           {busy === 'init' ? 'Cloning…' : 'Initialize Repo'}
         </ButtonView>
-        <ButtonView size="md" variant="primary" accentColor={ACCENT} iconLeft={<RefreshIcon size={13} />} onClick={handleSyncNow} disabled={syncing || !status?.isRepo}>
-          {busy === 'sync' ? 'Syncing…' : 'Sync Now'}
+        <ButtonView size="md" variant="primary" accentColor={ACCENT} iconLeft={<RefreshIcon size={13} />} onClick={handleSyncNow}
+          disabled={syncing || (!status?.isRepo && !remotes.some(r => r.id !== 'main'))}
+          title={remotes.length > 1 ? 'Your remote and every team remote, one after another' : undefined}>
+          {busy === 'sync' ? (remotes.length > 1 ? `Syncing ${remotes.length} remotes…` : 'Syncing…') : remotes.length > 1 ? `Sync all ${remotes.length}` : 'Sync Now'}
         </ButtonView>
         <ButtonView size="md" variant="secondary" accentColor={ACCENT} iconLeft={<UploadIcon size={13} />} onClick={handleExportOnly} disabled={syncing}>
           {busy === 'export' ? 'Exporting…' : 'Export Only'}
@@ -358,6 +344,12 @@ export function GitSyncSettings() {
           {busy === 'import' ? 'Importing…' : 'Import Only'}
         </ButtonView>
       </div>
+
+      <BeforeItLeaves ready={!!status?.isRepo} syncing={syncing} onSync={handleSyncNow} />
+      <WhatEachRemoteGets values={settings as unknown as Record<string, boolean | undefined>} remotes={remotes} scratchFolders={scratchFolders} />
+      <FromYourTeams remotes={remotes} />
+      <GoBack ready={!!status?.isRepo} syncing={syncing} />
+      <NewMachine ready={!!status?.isRepo} syncing={syncing} />
     </div>
   );
 }

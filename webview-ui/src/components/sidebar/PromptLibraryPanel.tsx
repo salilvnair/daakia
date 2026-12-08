@@ -373,7 +373,7 @@ export function PromptLibraryPanel({ externalTarget, onTargetConsumed }: { exter
 
       {/* Header */}
       <div className="flex-shrink-0 border-b border-[var(--color-surface-border)] pt-3">
-        <div className="flex items-center px-5">
+        <div className="flex items-center px-[24px]">
           <span className="px-3 py-2 text-[12px] border-b-2 font-medium" style={{ borderColor: ACCENT, color: ACCENT }}>Prompt Library</span>
         </div>
       </div>

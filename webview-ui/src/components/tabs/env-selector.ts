@@ -24,7 +24,7 @@ export function selectedEnvId({ tabEnvId, activeEnvId, options }: {
 }): string {
   /* A tab's own choice wins: picking an environment for one request is the
      point of a per-tab selector. */
-  if (tabEnvId && tabEnvId !== GLOBAL) return tabEnvId;
+  if (tabEnvId && tabEnvId !== GLOBAL && options.some(o => o.value === tabEnvId)) return tabEnvId;
 
   /* Otherwise the active one — but only if it is still selectable. Global
      always applies and is not a choice, and a deleted environment's id would

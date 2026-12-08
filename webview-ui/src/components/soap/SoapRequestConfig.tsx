@@ -10,7 +10,8 @@ import { SoapHeadersEditor } from './SoapHeadersEditor';
 import { SoapAssertions } from './SoapAssertions';
 import { SoapWsdlBrowser } from './SoapWsdlBrowser';
 import { SoapAttachments } from './SoapAttachments';
-import { SparkleIcon, WandIcon } from '../../icons';
+import { SparkleIcon } from '../../icons';
+import { BodyFormatBar, useBodyWrap } from '../shared/controls/BodyFormatBar';
 import { AiHeaderSuggest } from '../ai/AiHeaderSuggest';
 import type { AiHeaderSuggestHandle } from '../ai/AiHeaderSuggest';
 import { AiBodyGenerate } from '../ai/AiBodyGenerate';
@@ -30,21 +31,6 @@ import { BulkEditAssist } from '../shared/controls/BulkEditAssist';
 
 const ACCENT = 'var(--color-protocol-soap)';
 
-function prettifyXml(xml: string): string {
-  const INDENT = '  ';
-  let depth = 0;
-  let result = '';
-  const tokens = xml.replace(/>\s*</g, '><').split(/(?<=>)(?=<)/);
-  for (const token of tokens) {
-    const isClosing = /^<\//.test(token);
-    const isSelfClosing = /\/>$/.test(token) || /^<!/.test(token) || /^<\?/.test(token);
-    if (isClosing) depth = Math.max(0, depth - 1);
-    result += INDENT.repeat(depth) + token.trim() + '\n';
-    if (!isClosing && !isSelfClosing && /^<[^/!?]/.test(token)) depth++;
-  }
-  return result.trimEnd();
-}
-
 const DEFAULT_ENVELOPE_11 = `<?xml version="1.0" encoding="UTF-8"?>
 <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
   <soap:Header/>
@@ -55,6 +41,7 @@ const DEFAULT_ENVELOPE_11 = `<?xml version="1.0" encoding="UTF-8"?>
 
 export function SoapRequestConfig() {
   const activeTab = useTabsStore(s => s.tabs.find(t => t.id === s.activeTabId));
+  const wrap = useBodyWrap();
   const activeTabId = useTabsStore(s => s.activeTabId);
   const updateTab = useTabsStore(s => s.updateTab);
   const aiEnabled = useAiFeaturesStore(s => s.isEnabled);
@@ -147,17 +134,11 @@ export function SoapRequestConfig() {
             <div className="flex items-center justify-between px-3 py-1 border-b border-[var(--color-surface-border)] flex-shrink-0 bg-[var(--color-surface)]">
               <span className="text-[11px] font-medium text-[var(--color-text-muted)]">SOAP Envelope (XML)</span>
               <div className="flex items-center gap-1">
-                <IconButtonView
-                  icon={<WandIcon size={12} />}
-                  size="sm"
-                  title="Prettify XML"
-                  onClick={() => {
-                    const raw = activeTab.soapEnvelope || DEFAULT_ENVELOPE_11;
-                    try {
-                      const formatted = prettifyXml(raw);
-                      updateTab(activeTab.id, { soapEnvelope: formatted, dirty: true });
-                    } catch { /* malformed XML */ }
-                  }}
+                <BodyFormatBar
+                  language="xml"
+                  value={activeTab.soapEnvelope || DEFAULT_ENVELOPE_11}
+                  onChange={(v) => updateTab(activeTab.id, { soapEnvelope: v, dirty: true })}
+                  accentColor={ACCENT}
                 />
                 {aiEnabled('bodyGenerator') && (
                   <ButtonView
@@ -200,6 +181,7 @@ export function SoapRequestConfig() {
                 value={activeTab.soapEnvelope || DEFAULT_ENVELOPE_11}
                 onChange={(val) => updateTab(activeTab.id, { soapEnvelope: val, dirty: true })}
                 language="xml"
+                wordWrap={wrap}
                 height="100%"
               />
             </div>

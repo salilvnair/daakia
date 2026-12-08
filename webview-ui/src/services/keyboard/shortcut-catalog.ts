@@ -46,6 +46,14 @@ export const SHORTCUT_CATALOG: ShortcutMeta[] = [
   { id: 'app.reopen-tab',           label: 'Reopen closed tab',        category: 'Tabs' },
   { id: 'app.fold-tab-group',       label: 'Fold the tab group in front', category: 'Tabs' },
 
+  // ── View ──
+  { id: 'view.focus-tab',           label: 'Focus on this tab',        category: 'View' },
+  { id: 'view.focus-group',         label: 'Focus on this tab group',  category: 'View' },
+  { id: 'view.presentation',        label: 'Presentation mode',        category: 'View' },
+  { id: 'view.exit-mode',           label: 'Exit focus or presentation', category: 'View' },
+  { id: 'view.present-larger',      label: 'Presentation: larger text', category: 'View' },
+  { id: 'view.present-smaller',     label: 'Presentation: smaller text', category: 'View' },
+
   // ── Scratchpads ──
   { id: 'app.new-scratchpad',       label: 'New scratchpad',           category: 'Scratchpads' },
   { id: 'app.open-scratchpads',     label: 'Open scratchpads',         category: 'Scratchpads' },
@@ -55,6 +63,9 @@ export const SHORTCUT_CATALOG: ShortcutMeta[] = [
   { id: 'app.search-collections',   label: 'Search all collections',   category: 'Collections' },
   { id: 'app.import-collection',    label: 'Import collection',        category: 'Collections' },
   { id: 'app.scan-code',            label: 'Scan code for requests',   category: 'Collections' },
+
+  // ── Dk8s ──
+  { id: 'dk8s.all-pods',            label: 'All pods, from a pod',     category: 'Dk8s' },
 
   // ── Mock Server ──
   { id: 'mock.toggle-log',          label: 'Toggle request log',       category: 'Mock Server' },
@@ -68,7 +79,7 @@ export const SHORTCUT_CATALOG: ShortcutMeta[] = [
   { id: 'debug.stepOut',            label: 'Step out',                 category: 'Debugger' },
 ];
 
-export const CATEGORY_ORDER = ['General', 'Request', 'Tabs', 'Scratchpads', 'Collections', 'Mock Server', 'Debugger', 'Other'];
+export const CATEGORY_ORDER = ['General', 'Request', 'Tabs', 'View', 'Scratchpads', 'Collections', 'Dk8s', 'Mock Server', 'Debugger', 'Other'];
 
 /**
  * Editing shortcuts handled natively by the focused input/editor rather than by our global

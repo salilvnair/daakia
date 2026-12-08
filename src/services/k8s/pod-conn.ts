@@ -13,7 +13,9 @@
  *    endpoint the service actually calls, not only a GET of its health page;
  *  - tcp  — just open a connection to host:port, and optionally shake hands
  *    over TLS: a database, a broker, a cache, anything that does not speak HTTP;
- *  - dns  — only resolve the name, every address it has.
+ *  - dns  — only resolve the name, every address it has;
+ *  - proto — open a connection and speak the first words of a database's or
+ *    broker's own protocol, never logging in (see conn-protocols).
  * (No ping: ICMP needs a raw socket, which a container almost never has.)
  *
  * Everything goes in on stdin as JSON, never on the command line: argv is
@@ -22,8 +24,9 @@
  */
 import type { PodTarget } from './pod-files';
 import { execArgsWithStdin } from './pod-python';
+import { PROTOCOLS, isProtocol, readProtocol, type ProtocolId, type ProtoStep, type Fact } from './conn-protocols';
 
-export type ConnKind = 'http' | 'tcp' | 'dns';
+export type ConnKind = 'http' | 'tcp' | 'dns' | 'proto';
 export const CONN_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'] as const;
 export type ConnMethod = typeof CONN_METHODS[number];
 
@@ -41,9 +44,13 @@ export interface ConnRequest {
   insecure?: boolean;
   /* tcp only: shake hands over TLS once connected */
   tls?: boolean;
+  /* proto only: which protocol, and the exchange it makes — built here, never taken from the caller */
+  protocol?: ProtocolId;
+  steps?: ProtoStep[];
 }
 
-export interface ConnStep { ok: boolean; ms?: number; error?: string }
+/** `note`: how a step was done when it is worth saying — "resolved by curl", "not looked up on its own". */
+export interface ConnStep { ok: boolean; ms?: number; error?: string; note?: string }
 export interface ConnResult {
   kind?: ConnKind;
   url: string;
@@ -54,8 +61,17 @@ export interface ConnResult {
   dns: ConnStep & { host?: string; addresses?: string[]; canonical?: string };
   tcp: ConnStep & { to?: string };
   tls?: ConnStep & { version?: string; cipher?: string; subject?: string; issuer?: string; notAfter?: string; verified?: boolean };
-  http: ConnStep & { status?: number; reason?: string; server?: string; contentType?: string; preview?: string; bytes?: number };
+  http: ConnStep & { status?: number; reason?: string; server?: string; contentType?: string; preview?: string; bytes?: number; headers?: { key: string; value: string }[] };
+  /** proto: what the server said, read. `replies` (the raw bytes, hex) never leaves the host. */
+  protocol?: ProtocolId;
+  proto?: ConnStep & { label?: string; summary?: string; facts?: Fact[]; warn?: boolean; replies?: string[] };
   ok: boolean;
+  /** What ran it: "python", "java", "perl + openssl + curl", "port-forward". */
+  via?: string;
+  /** Inside the pod, or from this machine through a port-forward. */
+  from?: 'pod' | 'machine';
+  /** For a port-forward: what was forwarded, `svc/postgres 5432`. */
+  forward?: string;
 }
 
 const MAX_URL = 2048;
@@ -66,7 +82,7 @@ const HOST = /^[A-Za-z0-9._-]+$|^\[?[0-9A-Fa-f:.]+\]?$/;
 
 type Raw = {
   kind?: unknown; url?: unknown; proxy?: unknown; timeoutSeconds?: unknown;
-  method?: unknown; headers?: unknown; body?: unknown; insecure?: unknown; tls?: unknown;
+  method?: unknown; headers?: unknown; body?: unknown; insecure?: unknown; tls?: unknown; protocol?: unknown;
 };
 
 function parseHttpUrl(s: string, what: string): URL | { error: string } {
@@ -110,7 +126,7 @@ export function parseHostPort(s: string, needPort: boolean): { host: string; por
 
 /** What was asked, made safe to run — or the reason it is not. */
 export function checkConnRequest(raw: Raw): ConnRequest | { error: string } {
-  const kind: ConnKind = raw.kind === 'tcp' || raw.kind === 'dns' ? raw.kind : 'http';
+  const kind: ConnKind = raw.kind === 'tcp' || raw.kind === 'dns' || raw.kind === 'proto' ? raw.kind : 'http';
   const url = String(raw.url ?? '').trim();
   const t = Number(raw.timeoutSeconds);
   const timeoutSeconds = Number.isFinite(t) ? Math.min(60, Math.max(1, Math.round(t))) : 10;
@@ -119,6 +135,16 @@ export function checkConnRequest(raw: Raw): ConnRequest | { error: string } {
     const hp = parseHostPort(url, false);
     if ('error' in hp) return hp;
     return { kind, url, timeoutSeconds };
+  }
+  if (kind === 'proto') {
+    if (!isProtocol(raw.protocol)) return { error: 'That is not a protocol this test speaks.' };
+    const protocol = raw.protocol;
+    const hp = parseHostPort(url, false);
+    if ('error' in hp) return hp;
+    const port = hp.port ?? PROTOCOLS[protocol].port;
+    /* Always host:port, so the pod never has to guess a port from a scheme. */
+    const at = hp.host.includes(':') ? `[${hp.host}]:${port}` : `${hp.host}:${port}`;
+    return { kind, url: at, timeoutSeconds, protocol, steps: PROTOCOLS[protocol].steps() };
   }
   if (kind === 'tcp') {
     const hp = parseHostPort(url, true);
@@ -252,6 +278,100 @@ def handshake(out, sock, host, timeout, insecure):
         try: sock.close()
         except Exception: pass
 
+def recv_exact(s, n):
+    buf = b""
+    while len(buf) < n:
+        chunk = s.recv(n - len(buf))
+        if not chunk:
+            raise EOFError("the server closed the connection")
+        buf += chunk
+    return buf
+
+def be(b): return int.from_bytes(b, "big")
+def le(b): return int.from_bytes(b, "little")
+CAP = 1 << 20
+
+def read_frame(s, frame):
+    if frame == "byte":
+        return recv_exact(s, 1)
+    if frame == "line":
+        buf = b""
+        while not buf.endswith(b"\r\n") and len(buf) < 4096:
+            c = s.recv(1)
+            if not c: break
+            buf += c
+        if not buf: raise EOFError("the server closed the connection")
+        return buf
+    if frame == "mysql":
+        h = recv_exact(s, 4)
+        return h + recv_exact(s, min(le(h[:3]), CAP))
+    if frame == "tds":
+        h = recv_exact(s, 8)
+        return h + recv_exact(s, max(0, be(h[2:4]) - 8))
+    if frame == "len4be":
+        h = recv_exact(s, 4)
+        return h + recv_exact(s, min(be(h), CAP))
+    if frame == "len4le":
+        h = recv_exact(s, 4)
+        return h + recv_exact(s, max(0, min(le(h), CAP) - 4))
+    if frame == "amqp":
+        h = recv_exact(s, 7)
+        if h[:4] == b"AMQP": return h + recv_exact(s, 1)
+        return h + recv_exact(s, min(be(h[3:7]), CAP) + 1)
+    if frame == "pg":
+        got = b""
+        while len(got) < 65536:
+            t = recv_exact(s, 1); h = recv_exact(s, 4)
+            body = recv_exact(s, max(0, min(be(h), CAP) - 4))
+            got += t + h + body
+            if t in (b"E", b"Z"): break
+            if t == b"R" and body[:4] != b"\x00\x00\x00\x00": break
+        return got
+    return s.recv(4096)
+
+def upgrade(out, sock, host, timeout):
+    # Only to see the server through; reachability is the question, so the certificate is not checked.
+    out["tls"] = {"ok": False, "verified": False}
+    t0 = time.time()
+    try:
+        sock.settimeout(timeout)
+        ss = context(True).wrap_socket(sock, server_hostname=host)
+        out["tls"].update(ok=True, ms=ms(t0), version=ss.version(), cipher=(ss.cipher() or [None])[0])
+        return ss
+    except Exception as e:
+        out["tls"].update(ms=ms(t0), error=err(e))
+        try: sock.close()
+        except Exception: pass
+        return None
+
+def check_proto(req, out, timeout):
+    host, port = host_port(req["url"])
+    out["protocol"] = req.get("protocol")
+    if not resolve(out, host, port): return
+    s = connect(out, host, port, timeout)
+    if not s: return
+    p = out["proto"] = {"ok": False, "replies": []}
+    t0 = time.time()
+    try:
+        s.settimeout(timeout)
+        for st in req.get("steps") or []:
+            if st.get("send"):
+                s.sendall(bytes.fromhex(st["send"]))
+            data = read_frame(s, st.get("frame") or "")
+            p["replies"].append(data.hex())
+            if st.get("tlsIf") and data[:1] == bytes.fromhex(st["tlsIf"]):
+                s = upgrade(out, s, host, timeout)
+                if s is None:
+                    p.update(ms=ms(t0), error="the TLS handshake failed")
+                    return
+        p.update(ok=True, ms=ms(t0))
+    except Exception as e:
+        p.update(ms=ms(t0), error=err(e))
+    finally:
+        try: s.close()
+        except Exception: pass
+    out["ok"] = p["ok"]
+
 def check_dns(req, out):
     host, _ = host_port(req["url"])
     out["ok"] = resolve(out, host, None)
@@ -314,6 +434,10 @@ def check_http(req, out, timeout):
     out["ok"] = out["http"]["ok"]
 
 def read_preview(out, r, method):
+    try:
+        out["http"]["headers"] = [{"key": k, "value": v} for k, v in (r.headers.items() if r.headers else [])][:80]
+    except Exception:
+        pass
     if method == "HEAD": return
     try:
         raw = r.read(PREVIEW + 1)
@@ -330,6 +454,7 @@ def main():
     out = {"kind": kind, "url": req["url"], "dns": {"ok": False}, "tcp": {"ok": False}, "http": {"ok": False}, "ok": False}
     if kind == "dns": check_dns(req, out)
     elif kind == "tcp": check_tcp(req, out, timeout)
+    elif kind == "proto": check_proto(req, out, timeout)
     else: check_http(req, out, timeout)
     print(json.dumps(out))
 
@@ -338,6 +463,30 @@ try:
 except Exception as e:
     print(json.dumps({"fatal": str(e) or type(e).__name__}))
 `;
+
+/**
+ * A protocol check's raw answer, read into what it means — and the raw bytes
+ * dropped, so only the reading goes to the page. A check that broke off after
+ * the server had already spoken still counts as answered: MongoDB that says
+ * hello and then refuses buildInfo is there.
+ */
+export function interpretConn(result: ConnResult): ConnResult {
+  if (result.kind !== 'proto' || !result.protocol || !isProtocol(result.protocol)) return result;
+  const step = result.proto;
+  if (!step) return result;
+  const reading = readProtocol(result.protocol, step.replies);
+  const answered = reading.answered && (step.replies?.length ?? 0) > 0;
+  const proto = {
+    ok: answered,
+    ...(step.ms !== undefined ? { ms: step.ms } : {}),
+    label: PROTOCOLS[result.protocol].label,
+    summary: reading.summary,
+    facts: reading.facts,
+    ...(reading.warn ? { warn: true } : {}),
+    ...(!answered ? { error: step.error ?? reading.summary } : {}),
+  };
+  return { ...result, proto, ok: answered && (result.tls ? result.tls.ok : true) };
+}
 
 export function connArgs(t: PodTarget, interpreter: string): string[] {
   return execArgsWithStdin(t, [interpreter, '-c', CONN_CHECK]);

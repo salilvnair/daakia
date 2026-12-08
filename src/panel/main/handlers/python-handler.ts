@@ -26,7 +26,7 @@ import { probeCapabilities } from '../../../services/k8s/pod-classify';
 import { probeAccess } from '../../../services/k8s/k8s-access';
 import { listNamespaces } from '../../../services/k8s/kube-context';
 import { listAppPods } from '../../../services/k8s/pod-mounts';
-import { run } from '../../../services/k8s/kubectl';
+import { run, spawnKubectl } from '../../../services/k8s/kubectl';
 import {
   buildRunPlan, splitArgs, pythonVerdict, pickBase, parseTraceback, startRun,
   removeScriptDir, killArgs, MAX_SCRIPT_BYTES, type RunHandle, type PythonVerdict,
@@ -37,7 +37,14 @@ import {
 import type { PodTarget } from '../../../services/k8s/pod-files';
 import { configFor } from './terminal-handler';
 import { intelArgs, parseIntel } from '../../../services/k8s/pod-pyintel';
-import { checkConnRequest, connArgs, parseConn } from '../../../services/k8s/pod-conn';
+import { checkConnRequest, connArgs, parseConn, interpretConn, type ConnRequest } from '../../../services/k8s/pod-conn';
+import {
+  DETECT_SCRIPT, parseTools, planRunner, cannotRun, shellArgs, javaArgs, shellRequest, javaRequest, parseRunner,
+  LOOKED_FOR, type RunnerPlan,
+} from '../../../services/k8s/conn-runners';
+import { connThroughForward, servicePortsFrom } from '../../../services/k8s/conn-forward';
+import { execArgsWithStdin } from '../../../services/k8s/pod-python';
+import { targetsFromEnv, targetsFromServices } from '../../../services/k8s/conn-targets';
 import { listScripts, saveScript, deleteScript } from '../../../services/py-scripts';
 import { getActiveWorkspaceId } from '../../../storage/workspaces';
 
@@ -389,8 +396,57 @@ export async function handlePyIntel(msg: Record<string, unknown>, post: PostMess
 }
 
 /**
- * A connectivity test from inside the pod — see pod-conn. Answered by `reqId`,
- * always, with the steps or the reason there are none.
+ * Which runner the connectivity test will use in this container: python when
+ * it has it (pod-conn), else whatever `planRunner` finds — a JDK, perl, bash,
+ * nc, curl, wget, openssl, getent. Asked once per container and kept a while:
+ * a container does not grow tools between two clicks.
+ */
+const runnerCache = new Map<string, { at: number; plan: RunnerPlan; interpreter?: string; unreachable?: string }>();
+const RUNNER_TTL_MS = 10 * 60_000;
+
+async function connRunner(t: PodTarget): Promise<{ plan: RunnerPlan; interpreter?: string; unreachable?: string }> {
+  const key = keyOf(t);
+  const hit = runnerCache.get(key);
+  if (hit && Date.now() - hit.at < RUNNER_TTL_MS) return hit;
+  const probe = await probePython(t);
+  let found: { plan: RunnerPlan; interpreter?: string; unreachable?: string };
+  if (probe.unreachable) found = { plan: { id: 'none', label: 'nothing' }, unreachable: probe.unreachable };
+  else if (probe.verdict.ok && probe.verdict.interpreter) found = { plan: { id: 'python', label: 'python' }, interpreter: probe.verdict.interpreter };
+  else {
+    const r = await run(execArgsWithStdin(t, ['sh', '-c', DETECT_SCRIPT]), { timeoutMs: 20_000 });
+    found = { plan: planRunner(parseTools(r.stdout)) };
+    if (!r.ok && !r.stdout.trim()) found.unreachable = (r.failure ?? r.stderr ?? '').trim().split(/\r?\n/).pop() || 'Could not look inside the container.';
+  }
+  runnerCache.set(key, { at: Date.now(), ...found });
+  return found;
+}
+
+/** What the tab says before anything runs: "From inside zp-ui-backend · via perl + openssl + curl". */
+export async function handlePyConnRunner(msg: Record<string, unknown>, post: PostMessage): Promise<void> {
+  const reqId = String(msg.reqId ?? '');
+  const t = targetOf(msg);
+  if (!t) { post({ type: 'py:conn:runner', reqId, error: 'Not a valid pod.' }); return; }
+  const r = await connRunner(t);
+  post({ type: 'py:conn:runner', reqId, runner: r.plan.id, label: r.plan.label,
+    ...(r.plan.id === 'none' ? { missing: r.unreachable ?? `Nothing in this container can open a connection: looked for ${LOOKED_FOR}.` } : {}) });
+}
+
+async function connFromMachine(t: PodTarget, req: ConnRequest) {
+  return connThroughForward(t, req, {
+    spawn: args => spawnKubectl(args),
+    services: async () => {
+      const r = await run(['--context', t.context, '-n', t.namespace, 'get', 'services', '-o', 'json'], { timeoutMs: 20_000 });
+      if (!r.ok) return { error: 'Could not list the Services here, so there is nothing to forward to.' };
+      try { return servicePortsFrom((JSON.parse(r.stdout) as { items?: [] }).items ?? []); } catch { return { error: 'Could not read the Services.' }; }
+    },
+  });
+}
+
+/**
+ * A connectivity test — see pod-conn. From inside the pod with the first
+ * runner the container has, or (`from: 'machine'`, or nothing in the
+ * container can do it) from this machine through a port-forward. Answered by
+ * `reqId`, always, with the steps or the reason there are none.
  */
 export async function handlePyConn(msg: Record<string, unknown>, post: PostMessage): Promise<void> {
   const reqId = String(msg.reqId ?? '');
@@ -399,15 +455,62 @@ export async function handlePyConn(msg: Record<string, unknown>, post: PostMessa
   if (!t) { reply({ error: 'Not a valid pod.' }); return; }
   const req = checkConnRequest(msg);
   if ('error' in req) { reply({ error: req.error }); return; }
-  const probe = await probePython(t);
-  if (!probe.verdict.ok || !probe.verdict.interpreter) { reply({ error: probe.verdict.reason ?? 'No python in this container.' }); return; }
-  const r = await run(connArgs(t, probe.verdict.interpreter), {
-    stdin: JSON.stringify(req),
-    /* The check's own steps time out first; this is for a pod that never answers. */
-    timeoutMs: (req.timeoutSeconds * 3 + 15) * 1000,
+  const timeoutMs = (req.timeoutSeconds * 3 + 25) * 1000;
+
+  if (msg.from === 'machine') {
+    const r = await connFromMachine(t, req);
+    reply('error' in r ? { error: r.error } : { result: r });
+    return;
+  }
+  const runner = await connRunner(t);
+  if (runner.unreachable && runner.plan.id === 'none') { reply({ error: `Could not look inside the container: ${runner.unreachable}`, canForward: true }); return; }
+  if (runner.plan.id === 'python' && runner.interpreter) {
+    const r = await run(connArgs(t, runner.interpreter), { stdin: JSON.stringify(req), timeoutMs });
+    const parsed = parseConn(r.stdout, r.failure ?? r.stderr);
+    reply('error' in parsed ? { error: parsed.error } : { result: { ...interpretConn(parsed), via: 'python', from: 'pod' } });
+    return;
+  }
+  const missing = cannotRun(runner.plan, req);
+  if (missing) { reply({ error: missing, canForward: true, runner: runner.plan.id }); return; }
+  const java = runner.plan.id === 'java';
+  const r = await run(java ? javaArgs(t, runner.plan.tmp ?? '/tmp') : shellArgs(t, runner.plan), {
+    stdin: java ? javaRequest(req) : shellRequest(req),
+    /* java compiles the check first: a second or three before the first step. */
+    timeoutMs: timeoutMs + (java ? 30_000 : 0),
   });
-  const parsed = parseConn(r.stdout, r.failure ?? r.stderr);
-  reply('error' in parsed ? { error: parsed.error } : { result: parsed });
+  if (!r.stdout.trim()) {
+    reply({ error: (r.failure ?? r.stderr ?? '').trim().split(/\r?\n/).slice(-3).join(' ') || 'The check printed nothing.', canForward: true });
+    return;
+  }
+  const parsed = parseRunner(r.stdout, req, java ? 'java' : 'shell');
+  reply('error' in parsed ? { error: parsed.error, canForward: true } : { result: { ...parsed, from: 'pod' } });
+}
+
+/**
+ * What this pod probably talks to — see conn-targets. Two reads, each allowed
+ * to fail on its own: an account that may get pods but not list Services
+ * still gets the pod's own addresses.
+ */
+export async function handlePyConnTargets(msg: Record<string, unknown>, post: PostMessage): Promise<void> {
+  const reqId = String(msg.reqId ?? '');
+  const reply = (r: Record<string, unknown>) => post({ type: 'py:conn:targets', reqId, ...r });
+  const t = targetOf(msg);
+  if (!t) { reply({ error: 'Not a valid pod.' }); return; }
+  const base = ['--context', t.context, '-n', t.namespace];
+  const [pod, svc] = await Promise.all([
+    run([...base, 'get', 'pod', t.pod, '-o', 'json'], { timeoutMs: 20_000 }),
+    run([...base, 'get', 'services', '-o', 'json'], { timeoutMs: 20_000 }),
+  ]);
+  const json = (s: string) => { try { return JSON.parse(s) as Record<string, unknown>; } catch { return undefined; } };
+  const spec = pod.ok ? (json(pod.stdout)?.spec as { containers?: { name?: string; env?: { name?: unknown; value?: unknown }[] }[] } | undefined) : undefined;
+  const containers = (spec?.containers ?? []).filter(c => !t.container || c.name === t.container);
+  const items = svc.ok ? ((json(svc.stdout)?.items ?? []) as Parameters<typeof targetsFromServices>[0]) : [];
+  reply({
+    env: targetsFromEnv(containers),
+    services: targetsFromServices(items),
+    ...(!pod.ok ? { envError: 'Could not read the pod spec.' } : {}),
+    ...(!svc.ok ? { servicesError: 'Could not list the Services here.' } : {}),
+  });
 }
 
 export function handlePyDebugStop(msg: Record<string, unknown>, post: PostMessage): void {

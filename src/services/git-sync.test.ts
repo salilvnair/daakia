@@ -26,6 +26,8 @@ import { refuseIfReadOnly } from '../panel/main/handlers/workspace-handler';
 import {
   ensureGitRepo, gitSyncNow, getSyncIdentity, getSyncFolder, saveGitSyncSettings,
   sharedWorkspaceLocalId, USERS_DIR, listTeam, importSharedWorkspaceFromTeam, copyWorkspaceToMine, previewSharedWorkspace,
+  addTeamRemote, connectTeamRemote, setShareTargets, getTeamFolder, listAllTeammates, removeTeamRemote, listRemoteTeams,
+  MAIN_REMOTE,
 } from './git-sync';
 
 /*
@@ -45,8 +47,11 @@ let remote: string;
 
 const ALICE = '11111111-1111-4111-8111-111111111111';
 const BOB = '22222222-2222-4222-8222-222222222222';
+const CAROL = '33333333-3333-4333-8333-333333333333';
+const IDS = { alice: ALICE, bob: BOB, carol: CAROL };
 
-async function become(who: 'alice' | 'bob'): Promise<void> {
+/* Carol is on the team remote only, with no remote of her own. */
+async function become(who: 'alice' | 'bob' | 'carol'): Promise<void> {
   closeDb();
   const home = path.join(tmp, who);
   fs.mkdirSync(home, { recursive: true });
@@ -55,8 +60,8 @@ async function become(who: 'alice' | 'bob'): Promise<void> {
   process.env.DAAKIA_TEST_DB_PATH = path.join(home, 'daakia.db');
   await initDb(ROOT);
   _resetActiveWorkspaceCache();
-  setSetting('gitSyncIdentity', { id: who === 'alice' ? ALICE : BOB, name: who });
-  await saveGitSyncSettings({ remoteUrl: remote, branch: 'main' });
+  setSetting('gitSyncIdentity', { id: IDS[who], name: who });
+  await saveGitSyncSettings({ remoteUrl: who === 'carol' ? '' : remote, branch: 'main' });
 }
 
 function repoFile(...parts: string[]): string {
@@ -272,5 +277,77 @@ describe('Git Sync between two people', () => {
     expect((await gitSyncNow()).ok).toBe(true);
     expect(listWorkspaces().length).toBe(before - 1);
     expect(fs.existsSync(repoFile(ALICE, 'private', 'workspaces', paymentsId))).toBe(false);
+  }, 60_000);
+});
+
+describe('Team remotes beside your own', () => {
+  let teamRemote = '';
+  let aliceTeam = '';
+  let opsId = '';
+
+  it('sends a workspace only to the team it is shared with, and nothing private', async () => {
+    teamRemote = path.join(tmp, 'team.git');
+    execFileSync('git', ['init', '--bare', '-q', '-b', 'main', teamRemote]);
+
+    await become('alice');
+    const ops = createWorkspace('Ops')!;
+    opsId = ops.id;
+    withWorkspace(ops.id, () => { upsertCollection('col-ops', 'Ops API', null, 'rest'); });
+
+    const added = addTeamRemote({ name: 'Platform team', remoteUrl: teamRemote });
+    expect(added.ok, added.message).toBe(true);
+    aliceTeam = added.team!.id;
+    expect(addTeamRemote({ remoteUrl: teamRemote }).ok).toBe(false);
+    expect(addTeamRemote({ remoteUrl: '--upload-pack=evil' }).ok).toBe(false);
+    expect((await connectTeamRemote(aliceTeam)).ok).toBe(true);
+
+    expect(setShareTargets(ops.id, [aliceTeam, 'no-such-team'])).toEqual([aliceTeam]);
+    const result = await gitSyncNow();
+    expect(result.ok, result.message).toBe(true);
+    expect(result.remotes.map(r => [r.id, r.ok])).toEqual([[MAIN_REMOTE, true], [aliceTeam, true]]);
+
+    const mineThere = path.join(getTeamFolder(aliceTeam), USERS_DIR, ALICE);
+    expect(fs.existsSync(path.join(mineThere, 'shared', ops.id, 'workspace.daakia.json'))).toBe(true);
+    expect(fs.existsSync(path.join(mineThere, 'private'))).toBe(false);
+    // Not on Alice's own remote: she shared it with the team only.
+    expect(fs.existsSync(repoFile(ALICE, 'shared', ops.id))).toBe(false);
+    expect(listRemoteTeams().find(r => r.id === aliceTeam)?.sharedByMe).toBe(1);
+  }, 90_000);
+
+  it('reaches someone on the team remote alone, and not people on your own', async () => {
+    await become('carol');
+    const added = addTeamRemote({ name: 'Platform', remoteUrl: teamRemote });
+    expect(added.ok, added.message).toBe(true);
+    const result = await gitSyncNow();
+    expect(result.ok, result.message).toBe(true);
+    expect(result.message).toContain('1 shared workspace');
+    expect(listAllTeammates().find(m => m.id === ALICE)?.shared.map(s => s.name)).toEqual(['Ops']);
+    expect(importSharedWorkspaceFromTeam(ALICE, opsId).ok).toBe(true);
+    withWorkspace(sharedWorkspaceLocalId(ALICE, opsId), () => {
+      expect(getCollectionTree('rest').map(c => c.name)).toEqual(['Ops API']);
+    });
+
+    await become('bob');
+    expect((await gitSyncNow()).ok).toBe(true);
+    expect(listAllTeammates().find(m => m.id === ALICE)?.shared.map(s => s.name) ?? []).not.toContain('Ops');
+  }, 90_000);
+
+  it('sends one workspace to both remotes when both are ticked', async () => {
+    await become('alice');
+    setShareTargets(opsId, [MAIN_REMOTE, aliceTeam]);
+    expect((await gitSyncNow()).ok).toBe(true);
+
+    await become('bob');
+    expect((await gitSyncNow()).ok).toBe(true);
+    expect(listAllTeammates().find(m => m.id === ALICE)?.shared.map(s => s.name)).toContain('Ops');
+  }, 90_000);
+
+  it('drops a copy only that team offered when you leave it', async () => {
+    await become('carol');
+    const team = listRemoteTeams()[0];
+    expect(fs.existsSync(getTeamFolder(team.id))).toBe(true);
+    expect(removeTeamRemote(team.id).ok).toBe(true);
+    expect(fs.existsSync(getTeamFolder(team.id))).toBe(false);
+    expect(listWorkspaces().some(w => w.owner_id)).toBe(false);
   }, 60_000);
 });

@@ -747,14 +747,14 @@ export function LlmProviderSettings() {
     <div className="flex flex-col h-full">
       {/* Pill tab header */}
       <div className="border-b border-[var(--color-surface-border)] pt-3">
-        <div className="flex items-center gap-0 px-5">
+        <div className="flex items-center gap-0 px-[24px]">
           <span className="px-3 py-2 text-[12px] border-b-2 font-medium" style={{ borderColor: ACCENT, color: ACCENT }}>
             Providers &amp; Models
           </span>
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto [scrollbar-gutter:stable] px-5 py-4">
+      <div className="flex-1 overflow-y-auto [scrollbar-gutter:stable] px-[24px] py-4">
         <div className="flex flex-col gap-4">
           <div>
             <p className="text-[13px] font-medium text-[var(--color-text-primary)]">AI Providers</p>

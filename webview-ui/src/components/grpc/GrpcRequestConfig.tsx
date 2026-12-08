@@ -9,7 +9,8 @@ import type { AiBodyGenerateHandle } from '../ai/AiBodyGenerate';
 import { AiRequestFuzzerModal } from '../ai/AiRequestFuzzerModal';
 import { AiGrpcProtoExplainerModal } from '../ai/AiGrpcProtoExplainerModal';
 import { useAiFeaturesStore } from '../../store/ai-features-store';
-import { WandIcon, SparkleIcon } from '../../icons';
+import { SparkleIcon } from '../../icons';
+import { BodyFormatBar, useBodyWrap } from '../shared/controls/BodyFormatBar';
 import {
   TabView,
   EditorView,
@@ -27,6 +28,7 @@ const ACCENT = 'var(--color-protocol-grpc)';
  */
 export function GrpcRequestConfig() {
   const activeTab = useTabsStore(s => s.tabs.find(t => t.id === s.activeTabId));
+  const wrap = useBodyWrap();
   const updateTab = useTabsStore(s => s.updateTab);
   const aiEnabled = useAiFeaturesStore(s => s.isEnabled);
   const [activeSubTab, setActiveSubTab] = useState('message');
@@ -80,16 +82,11 @@ export function GrpcRequestConfig() {
             <div className="flex items-center justify-between px-3 py-1.5 border-b border-[var(--color-surface-border)] flex-shrink-0">
               <span className="text-[11px] font-medium" style={{ color: 'var(--color-text-muted)' }}>Request Message (JSON)</span>
               <div className="flex items-center gap-1">
-                <IconButtonView
-                  icon={<WandIcon size={12} />}
-                  size="sm"
-                  title="Prettify JSON"
-                  onClick={() => {
-                    try {
-                      const formatted = JSON.stringify(JSON.parse(activeTab.grpcMessage || '{}'), null, 2);
-                      updateTab(activeTab.id, { grpcMessage: formatted, dirty: true });
-                    } catch { /* invalid JSON */ }
-                  }}
+                <BodyFormatBar
+                  language="json"
+                  value={activeTab.grpcMessage || ''}
+                  onChange={(v) => updateTab(activeTab.id, { grpcMessage: v, dirty: true })}
+                  accentColor={ACCENT}
                 />
                 {aiEnabled('bodyGenerator') && (
                   <ButtonView
@@ -132,6 +129,7 @@ export function GrpcRequestConfig() {
                 value={activeTab.grpcMessage || '{\n  \n}'}
                 onChange={(val) => updateTab(activeTab.id, { grpcMessage: val, dirty: true })}
                 language="json"
+                wordWrap={wrap}
                 className="h-full"
               />
             </div>
